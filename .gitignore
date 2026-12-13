@@ -1,0 +1,19 @@
+# Local user data — never commit
+data/
+
+# Study content — large and personal
+mindmap/
+آزمون/
+prestudy/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Backups, temp and editor files
+*.bak
+*.tmp
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
