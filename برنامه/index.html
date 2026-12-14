@@ -5,23 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>رزیدنت‌پلنر • برنامه‌ریزی سریع و مرور دستیاری پزشکی</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css" />
-
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = { darkMode: 'class' };
-  </script>
-
+  <link rel="stylesheet" href="vendor/vazirmatn/index.css" />
+  <link rel="stylesheet" href="vendor/fontawesome/css/fontawesome.min.css" />
+  <link rel="stylesheet" href="vendor/fontawesome/css/solid.min.css" />
+  <link rel="stylesheet" href="vendor/fontawesome/css/regular.min.css" />
+  <link rel="stylesheet" href="vendor/tailwind.min.css" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/progress.css" />
 </head>
 <body class="min-h-screen flex flex-col">
 
   <!-- ==================== ۱. نوار بالای فوق‌ساده و خلوت ==================== -->
   <header class="top-navbar sticky top-0 z-40 px-4 sm:px-6 py-2.5">
-    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+    <div class="top-shell">
       <!-- لوگو + وضعیت ذخیره -->
       <div class="flex items-center gap-2.5">
         <div class="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center text-base shadow-sm">
@@ -30,44 +26,40 @@
         <div>
           <div class="flex items-center gap-2">
             <h1 class="text-sm sm:text-base font-black">رزیدنت‌پلنر</h1>
-            <span id="saveStatusBadge" class="text-[11px] text-teal-600 dark:text-teal-400 font-bold inline-flex items-center gap-1">
-              <i class="fa-solid fa-cloud-check"></i><span>ذخیره خودکار</span>
+            <span id="saveStatusBadge" role="status" class="text-[11px] text-teal-600 dark:text-teal-400 font-bold inline-flex items-center gap-1">
+              <i class="fa-solid fa-circle-check"></i><span>ذخیره خودکار</span>
             </span>
           </div>
-          <p class="text-[11px] text-slate-400 hidden sm:block">
+          <p class="hidden">
             ۱ آذر ۱۴۰۵ تا ۳۱ اردیبهشت ۱۴۰۷ • پیشرفت کل: <strong id="headerQuickStats" class="text-slate-600 dark:text-slate-300">۰ فصل</strong>
           </p>
         </div>
       </div>
 
-      <!-- ۴ تب اصلی و واضح برنامه -->
-      <nav class="grid grid-cols-4 lg:flex items-center gap-1 order-3 lg:order-2 w-full lg:w-auto pt-1.5 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800" aria-label="بخش‌های برنامه">
+      <!-- ناوبری اصلی -->
+      <nav class="app-tabs" aria-label="بخش‌های برنامه">
+        <button type="button" class="main-tab" data-view="dashboard">
+          <i class="fa-solid fa-chart-pie"></i>داشبورد
+        </button>
         <button type="button" class="main-tab active" data-view="today">
-          <i class="fa-solid fa-bolt hidden sm:inline"></i>
-          <span>امروز من</span>
-          <span id="badgeTodayTasks" class="bg-amber-400 text-slate-950 text-[11px] px-1.5 rounded-full font-black">۰</span>
+          <i class="fa-solid fa-bolt"></i>امروز<span id="badgeTodayTasks" title="مطالعه‌های ناتمام امروز و مرورهای انجام‌نشده تا امروز" class="nav-count">۰</span>
         </button>
         <button type="button" class="main-tab" data-view="planner">
-          <i class="fa-solid fa-layer-group hidden sm:inline"></i>
-          <span>فصل‌های من</span>
-          <span id="badgePlannedTotal" class="opacity-70 text-[11px]">(۰)</span>
+          <i class="fa-solid fa-layer-group"></i>فصل‌ها<span id="badgePlannedTotal" class="hidden">(۰)</span>
         </button>
         <button type="button" class="main-tab" data-view="bank">
-          <i class="fa-solid fa-book-medical hidden sm:inline"></i>
-          <span class="sm:hidden">کتاب‌ها</span>
-          <span class="hidden sm:inline">بانک کتاب‌ها و کپی زیرفصل</span>
+          <i class="fa-solid fa-book-medical"></i>کتاب‌ها
         </button>
         <button type="button" class="main-tab" data-view="calendar">
-          <i class="fa-regular fa-calendar hidden sm:inline"></i>
-          <span>تقویم و آمار</span>
+          <i class="fa-regular fa-calendar"></i>تقویم
         </button>
       </nav>
 
       <!-- دکمه‌های ابزار سریع و خلوت سمت چپ -->
-      <div class="flex items-center gap-1.5 order-2 lg:order-3">
+      <div class="top-tools flex items-center gap-1.5">
         <!-- تایمر کوچک تک‌کلیکی -->
         <div class="app-subtle rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-xs">
-          <button id="btnPomoStartPause" type="button" title="شروع / توقف تایمر ۵۰ دقیقه‌ای"
+          <button id="btnPomoStartPause" type="button" title="شروع / توقف تایمر"
             class="w-6 h-6 rounded-lg bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center">
             <i class="fa-solid fa-play text-[9px]" id="pomoPlayIcon"></i>
           </button>
@@ -79,7 +71,7 @@
           class="app-subtle hover:border-violet-500 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5"
           title="اتصال فایل‌های HTML سیستم شخصی (مایندمپ، فلش‌کارت، آزمون...) و دستور آماده Agent">
           <i class="fa-solid fa-link text-violet-600 dark:text-violet-400"></i>
-          <span class="hidden md:inline">لینک HTML / ایجنت</span>
+
         </button>
 
         <!-- دکمه تنظیمات یکپارچه (الگوی مرور، چینش خودکار کتاب، چسباندن و بکاپ) -->
@@ -87,7 +79,7 @@
           class="app-subtle hover:border-teal-500 px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5"
           title="تنظیم الگوی مرور، چینش خودکار کتاب و بکاپ">
           <i class="fa-solid fa-sliders text-teal-600"></i>
-          <span class="hidden sm:inline">ابزار و تنظیمات</span>
+
         </button>
 
         <!-- حالت شب/روز -->
@@ -98,9 +90,14 @@
       </div>
     </div>
   </header>
+  <div id="storageConflict" role="alert" hidden>
+    ذخیرهٔ این صفحه متوقف شد. نسخهٔ روی دیسک تغییر کرده یا خوانده نمی‌شود.
+    قبل از بارگذاری دوباره، از تغییرات این صفحه پشتیبان بگیرید.
+    <button id="btnBackupConflict" type="button">دانلود پشتیبان این صفحه</button>
+  </div>
 
   <!-- ==================== ۲. کادر جادویی ۲ ثانیه‌ای: جستجوی فوری فصل + کپی زیرفصل + افزودن ==================== -->
-  <section class="max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4" aria-label="افزودن سریع و کپی زیرفصل">
+  <section id="quickBar" class="max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4" aria-label="افزودن سریع و کپی زیرفصل">
     <div class="app-surface rounded-2xl p-3 sm:p-4 space-y-3">
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
@@ -163,11 +160,13 @@
     </div>
   </section>
 
-  <!-- ==================== ۳. محتوای اصلی ۴ تب ساده و کاربردی ==================== -->
+  <!-- ==================== ۳. محتوای اصلی ==================== -->
   <main class="max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 flex-1 space-y-4">
 
+    <section id="view-dashboard" class="app-view hidden" aria-label="داشبورد پیشرفت آزمون دستیاری"></section>
     <!-- ==================== تب ۱: امروز من (فقط کارهایی که امروز باید انجام دهی!) ==================== -->
     <section id="view-today" class="app-view space-y-4 pb-10" aria-label="برنامه امروز من">
+      <div id="dayPlanBar" class="plan-bar"></div>
       <!-- نوار جابه‌جایی بسیار راحت روز -->
       <div class="app-surface rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
@@ -175,7 +174,7 @@
             <i class="fa-solid fa-chevron-right text-xs"></i>
           </button>
           <div class="px-2">
-            <div class="text-sm sm:text-base font-black" id="focusDayTitle">جمعه ۱ آذر ۱۴۰۵</div>
+            <div class="text-sm sm:text-base font-black" id="focusDayTitle">یکشنبه ۱ آذر ۱۴۰۵</div>
             <div class="text-[11px] text-slate-400" id="focusDaySubtitle">روز ۱ از ۵۴۶</div>
           </div>
           <button id="btnFocusNextDay" type="button" class="w-9 h-9 rounded-xl app-subtle hover:border-teal-500 flex items-center justify-center" title="روز بعد">
@@ -191,6 +190,8 @@
         </div>
       </div>
 
+      <details id="missedStudies" class="app-surface rounded-2xl" hidden></details>
+
       <!-- بنر مرورهای عقب‌افتاده (فقط اگر مرور جامانده وجود داشته باشد ظاهر می‌شود!) -->
       <div id="overdueAlertBox" class="hidden rounded-2xl p-3.5 bg-rose-500/10 border border-rose-500/30 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -198,9 +199,9 @@
             <i class="fa-solid fa-bell"></i>
             <span><span id="overdueCountText">۰</span> مرور از روزهای قبل انجام نشده است</span>
           </div>
-          <button id="btnBringOverdueToToday" type="button"
+          <button id="btnBringOverdueToToday" data-smart="recover" type="button"
             class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
-            آوردن همه جامانده‌ها به همین روز
+            توزیع هوشمند مرورها
           </button>
         </div>
         <div id="overdueItemsContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2"></div>
@@ -254,9 +255,10 @@
           </div>
 
           <div class="flex items-center gap-2 flex-wrap">
+            <button data-smart="study" type="button" class="sp-btn sp-main"><i class="fa-solid fa-wand-magic-sparkles"></i>برنامه‌ریزی هوشمند</button>
             <button id="btnOpenBatchWizard" type="button"
               class="bg-amber-400/20 hover:bg-amber-400 text-amber-800 dark:text-amber-300 hover:text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
-              <i class="fa-solid fa-wand-magic-sparkles ml-1"></i>افزودن خودکار کتاب
+              <i class="fa-solid fa-wand-magic-sparkles ml-1"></i>چینش ثابت کتاب
             </button>
             <button id="btnCopyAllVisibleSubs" type="button" class="btn-copy-subs !py-1.5 !px-3 !text-xs">
               <i class="fa-regular fa-copy"></i><span>کپی زیرفصل‌ها</span>
@@ -302,7 +304,7 @@
           <div class="text-xs sm:text-sm font-black">
             روی هر فصل می‌توانید <strong>«کپی زیرفصل»</strong> بزنید یا با <strong>«+ افزودن»</strong> مستقیم وارد تاریخ انتخابی بالا کنید:
           </div>
-          <input id="bankSearchInput" type="search" placeholder="جستجوی فوری در تمام فصل‌ها و زیرفصل‌ها..."
+          <input id="bankSearchInput" type="search" placeholder="جستجو در فصل‌ها و زیرفصل‌های انتخابی..."
             class="app-input px-3 py-1.5 text-xs w-full sm:w-64 font-semibold" />
         </div>
         <div id="bankBookTabs" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
@@ -311,13 +313,14 @@
       <div id="bankChaptersList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
     </section>
 
+    <!-- تقویم شمسی -->
     <!-- ==================== تب ۴: تقویم ماهانه شمسی + نمودار پیشرفت ==================== -->
     <section id="view-calendar" class="app-view hidden space-y-4 pb-10" aria-label="تقویم و نمودار پیشرفت">
       <!-- کارت‌های خلاصه آمار -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="app-surface rounded-2xl p-3.5 text-center">
           <div class="text-[11px] text-slate-400 font-bold">فصل‌های در برنامه</div>
-          <div class="text-lg font-black mt-0.5"><span id="statPlanned">۰</span> <span class="text-xs text-slate-400">/ ۲۸۶</span></div>
+          <div class="text-lg font-black mt-0.5"><span id="statPlanned">۰</span> <span class="text-xs text-slate-400">از ۲۸۶</span></div>
         </div>
         <div class="app-surface rounded-2xl p-3.5 text-center">
           <div class="text-[11px] text-slate-400 font-bold">تکمیل‌شده</div>
@@ -325,7 +328,7 @@
         </div>
         <div class="app-surface rounded-2xl p-3.5 text-center">
           <div class="text-[11px] text-slate-400 font-bold">مرورهای انجام‌شده</div>
-          <div class="text-lg font-black text-amber-500 mt-0.5" id="statReviews">۰ / ۰</div>
+          <div class="text-lg font-black text-amber-500 mt-0.5" id="statReviews">۰ از ۰</div>
         </div>
         <div class="app-surface rounded-2xl p-3.5 text-center">
           <div class="text-[11px] text-slate-400 font-bold">ساعت مطالعه و تست</div>
@@ -346,7 +349,8 @@
             </button>
           </div>
 
-          <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold text-slate-400">
+          <div class="cal-key"><span>نوبت مطالعه</span><span>مرور باقی‌مانده</span></div>
+          <div id="calendarWeekdays" class="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold text-slate-400">
             <div>شنبه</div><div>یکشنبه</div><div>دوشنبه</div><div>سه‌شنبه</div><div>چهارشنبه</div><div>پنجشنبه</div><div class="text-rose-500">جمعه</div>
           </div>
           <div id="jalaliMonthGrid" class="jalali-calendar-grid"></div>
@@ -373,6 +377,65 @@
     </section>
 
   </main>
+
+  <dialog id="smartDialog" aria-labelledby="smartTitle">
+    <div class="sp-header">
+      <div class="sp-title"><span class="sp-glyph"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+        <div><h2 id="smartTitle">برنامه‌ریزی هوشمند</h2><p id="smartRef"></p></div>
+      </div>
+      <button id="smartClose" type="button" class="sp-close" aria-label="بستن"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="sp-body">
+      <div class="sp-config">
+        <div class="sp-tabs">
+          <button type="button" data-mode="study">مطالعهٔ جدید</button>
+          <button type="button" data-mode="recover">جبران مرورها</button>
+        </div>
+        <div class="sp-line">
+          <div class="sp-group"><span>شروع برنامه</span><div class="sp-pair">
+            <select id="smartMonth" aria-label="ماه شروع"></select><select id="smartDay" aria-label="روز شروع"></select>
+          </div></div>
+          <label class="sp-group">بازه<select id="smartSpan">
+            <option value="1">۱ روز</option><option value="3">۳ روز</option><option value="7">۷ روز</option>
+            <option value="14">۱۴ روز</option><option value="30">۳۰ روز</option><option value="60">۶۰ روز</option>
+            <option value="90">۹۰ روز</option><option value="546">تا هدف</option>
+          </select></label>
+        </div>
+        <div class="sp-line">
+          <label class="sp-group">زمان روزانه (ساعت)<input type="number" step="0.5" id="daily_target_hours"></label>
+          <div class="sp-group"><span>تاریخ هدف</span><div class="sp-pair">
+            <select id="goalMonth" aria-label="ماه هدف"></select><select id="goalDay" aria-label="روز هدف"></select>
+          </div></div>
+        </div>
+        <div class="sp-group"><span>روزهای استراحت</span><div id="restDays"></div></div>
+        <details id="moreParams">
+          <summary>زمان هر کار و سقف روزانه</summary>
+          <div class="sp-line">
+            <label class="sp-group">فصل متوسط (دقیقه)<input type="number" id="chapter_minutes"></label>
+            <label class="sp-group">هر مرور (دقیقه)<input type="number" id="review_minutes"></label>
+            <label class="sp-group">حداکثر فصل در روز<input type="number" id="chapter_limit"></label>
+            <label class="sp-group">حداکثر مرور در روز<input type="number" id="review_limit"></label>
+          </div>
+          <p>زمان فصل با تعداد زیرفصل‌ها تغییر می‌کند. مبنا ۱۲ زیرفصل است. زمان کارهای قبلی هم از ظرفیت روز کم می‌شود.</p>
+        </details>
+        <div class="sp-between"><h3 id="pickTitle"></h3><button type="button" id="pickAll"></button></div>
+        <div id="smartChoices"></div>
+      </div>
+      <div class="sp-preview">
+        <div class="sp-between"><h3>پیش‌نمایش برنامه</h3><span id="previewRange"></span></div>
+        <div id="smartSummary" aria-live="polite" aria-live="polite"></div>
+        <div id="smartTimeline"></div>
+      </div>
+    </div>
+    <div class="sp-footer">
+      <p id="smartNotice">پیشنهادها با تغییر تنظیمات به‌روز می‌شوند.</p>
+      <div class="sp-actions">
+        <button type="button" id="jumpPreview" class="sp-btn">پیش‌نمایش ↓</button>
+        <button type="button" id="saveCapacity" class="sp-btn">فقط ذخیرهٔ تنظیمات</button>
+        <button type="button" id="applySmart" class="sp-btn sp-main">ثبت برنامه</button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- ==================== مدال ۱: زیرفصل‌ها (تیک‌زدن بسیار راحت + کپی) ==================== -->
   <div id="subchaptersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
@@ -483,7 +546,7 @@
                 <span>اتصال فایل‌های HTML سیستم شخصی (ویژه Agent)</span>
               </h4>
               <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                پیش‌مطالعه • کتاب درسی • مایندمپ • فلش‌کارت • تست • آزمون — وضعیت فعلی: <strong id="linkedChaptersCountBadge" class="text-violet-700 dark:text-violet-300">۰ لینک فعال</strong>
+                پیش‌مطالعه • کتاب درسی • مایندمپ • فلش‌کارت • تست • آزمون — وضعیت فعلی: <strong id="linkedChaptersCountBadge" class="text-violet-700 dark:text-violet-300">۰ نشانی ثبت‌شده</strong>
               </p>
             </div>
             <button id="btnCopyAgentPrompt" type="button"
@@ -576,7 +639,7 @@
           <div class="flex items-center justify-between pt-1">
             <label class="inline-flex items-center gap-1.5 font-bold cursor-pointer">
               <input id="batchSkipFridays" type="checkbox" checked class="rounded text-teal-600" />
-              <span>جمعه‌ها خالی بماند</span>
+              <span>مطالعهٔ فصل جدید در جمعه‌ها نباشد</span>
             </label>
             <button id="btnRunBatchSchedule" type="button" class="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black px-4 py-1.5 rounded-xl">
               چیدن خودکار کتاب
@@ -605,6 +668,9 @@
               <input id="inpImportBackup" type="file" accept=".json" class="hidden" />
             </label>
           </div>
+          <p class="text-[11px] leading-relaxed text-slate-500">
+            بازیابی، تنظیمات و لینک‌های پشتیبان را اعمال می‌کند و فصل‌های جدید را می‌افزاید. ردیف‌های موجود با شناسهٔ یکسان حفظ می‌شوند.
+          </p>
         </div>
       </div>
     </div>
@@ -622,6 +688,7 @@
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
+      <p id="chapterLinkNote" class="sp-warn" hidden></p>
       <div class="p-4 overflow-y-auto space-y-2.5 flex-1 text-xs" id="chLinksInputsContainer"></div>
       <div class="px-4 py-3 app-subtle border-x-0 border-b-0 flex items-center justify-between gap-2 text-xs">
         <span class="text-[11px] text-slate-400">آدرس نسبی یا لوکال‌سرور (مثل <code dir="ltr">http://127.0.0.1:8080/...</code>)</span>
@@ -657,13 +724,15 @@
   </div>
 
   <!-- پیام‌های سریع گوشه صفحه -->
-  <div id="toastContainer" class="fixed bottom-4 left-4 z-50 flex flex-col gap-2 max-w-xs pointer-events-none"></div>
+  <div id="toastContainer" role="status" aria-live="polite" class="fixed bottom-4 left-4 z-[70] flex flex-col gap-2 max-w-xs pointer-events-none"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="vendor/chart.umd.js"></script>
   <script src="js/curriculum-part1.js"></script>
   <script src="js/curriculum-part2.js"></script>
   <script src="js/curriculum-engine.js"></script>
   <script src="js/resources-manifest.js"></script>
+  <script src="js/study-engine.js"></script>
+  <script src="js/progress.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

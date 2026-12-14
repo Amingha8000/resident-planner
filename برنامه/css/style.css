@@ -406,3 +406,51 @@ html.dark .rev-tag.overdue {
     font-size: 0.78rem;
   }
 }
+
+#saveStatusBadge.save-error {
+  color: #e11d48;
+}
+
+html.dark #saveStatusBadge.save-error {
+  color: #fda4af;
+}
+
+#btnQuickAddChapter:disabled,
+#btnQuickCopySubs:disabled,
+#btnPreviewSelectedSubs:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Keep the book title readable even when its card occupies half of a tablet. */
+#bankChaptersList > .app-surface { flex-wrap: wrap; }
+#bankChaptersList > .app-surface > div:first-child { flex: 1 1 210px; }
+#bankChaptersList > .app-surface > div:first-child > .flex { flex-wrap: wrap; }
+#bankChaptersList .truncate { white-space: normal; overflow-wrap: anywhere; }
+#bankChaptersList > .app-surface > div:last-child { flex-wrap: wrap; max-width: 100%; margin-inline-start: auto; }
+#plannerListContainer article > :first-child > :last-child { flex-wrap: wrap; max-width: 100%; }
+#plannerListContainer article h3 { overflow-wrap: anywhere; }
+#jalaliMonthGrid .cal-day-cell { text-align: right; }
+.cal-key { display: flex; gap: 12px; font-size: 11px; font-weight: 650; color: var(--text-secondary); }
+.cal-key span:before { content: ''; display: inline-block; height: 8px; width: 8px; border-radius: 2px; margin-left: 5px; background: #0d9488; }
+.cal-key span + span:before { background: #f59e0b; }
+#calendarWeekdays { gap: .45rem; }
+@media (max-width: 640px) {
+  #calendarWeekdays { font-size: clamp(8px,2.4vw,11px); gap: .25rem; }
+  .cal-day-cell { padding: .24rem .12rem; }
+  .cal-day-cell > div { justify-content: center; text-align: center; }
+  .cal-day-cell .truncate { padding: 0; }
+  .cal-kind { display: none; }
+  #calendarMonthSelect { min-width: 0; padding-inline: 5px; }
+  #btnCalPrevMonth, #btnCalNextMonth { padding-inline: 7px; }
+  #plannerListContainer article > :first-child > :last-child { row-gap: 8px; }
+}
+@media (max-width: 380px) {
+  #plannerListContainer article > :first-child > :last-child button { padding-inline: 5px !important; }
+  #plannerListContainer article > :first-child > :last-child { gap: 4px; }
+}
+
+#inpGlobalIntervals { min-width: 0; }
+#storageConflict { padding: .8rem 1rem; text-align: center; font-size: .85rem;
+  color: var(--alert); background: var(--bg-card); border-bottom: 1px solid currentColor; }
+#btnBackupConflict { font-weight: bold; text-decoration: underline; padding-inline: .5rem; }

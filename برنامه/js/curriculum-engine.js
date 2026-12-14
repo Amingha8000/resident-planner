@@ -149,14 +149,14 @@ function generateStudyCalendar() {
   let seqIndex = 0;
 
   // استخراج تاریخ امروز واقعی به شمسی تا اگر داخل بازه بود، روی امروز فوکوس کند
-  const nowParts = fmtParts.formatToParts(new Date());
-  let ny = 0, nm = 0, nd = 0;
-  for (const p of nowParts) {
-    if (p.type === 'year') ny = parseInt(p.value, 10);
-    if (p.type === 'month') nm = parseInt(p.value, 10);
-    if (p.type === 'day') nd = parseInt(p.value, 10);
+  // تاریخ محلی دستگاه را مانند سایر روزهای تقویم در ظهر UTC تبدیل می‌کنیم.
+  function localDateKey() {
+    const now = new Date();
+    const localDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+    const parts = fmtParts.formatToParts(localDay);
+    return ['year', 'month', 'day'].map(type => parts.find(p => p.type === type).value).join('/');
   }
-  const realTodayJalali = `${ny}/${String(nm).padStart(2, '0')}/${String(nd).padStart(2, '0')}`;
+  const realTodayJalali = localDateKey();
 
   for (let ts = startUTC; ts <= endUTC; ts += DAY_MS) {
     const d = new Date(ts);
@@ -217,7 +217,8 @@ function generateStudyCalendar() {
   }
 
   const defaultFocusDate =
-    realTodayJalali in dateIndexMap ? realTodayJalali : '1405/09/01';
+    realTodayJalali in dateIndexMap ? realTodayJalali :
+      (realTodayJalali < days[0].dateKey ? days[0].dateKey : days.at(-1).dateKey);
 
   return {
     days,
@@ -227,6 +228,7 @@ function generateStudyCalendar() {
     startDateKey: '1405/09/01',
     endDateKey: '1407/02/31',
     realTodayJalali,
+    localDateKey,
     defaultFocusDate
   };
 }

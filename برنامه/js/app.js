@@ -1,7 +1,7 @@
 /**
  * رزیدنت‌پلنر — نسخه فوق‌ساده، سریع و بدون پیچیدگی (Fast UX Edition)
  * بازه مطالعاتی: ۱ آذر ۱۴۰۵ تا ۳۱ اردیبهشت ۱۴۰۷ (۱۸ ماه / ۵۴۶ روز)
- * حفظ ۱۰۰٪ داده‌های قبلی در `tables/study_plan_rows` و `tables/planner_settings`
+ * پشتیبانی از داده‌های قبلی در `tables/study_plan_rows` و `tables/planner_settings`
  */
 
 (function () {
@@ -41,7 +41,7 @@
       interval_4: 21,
       interval_5: 60,
       copy_format: 'checklist_with_header',
-      daily_target_hours: 8,
+      ...StudyEngine.defaults,
       theme: 'light',
       resource_base_url: '',
       resource_url_template: '',
@@ -75,7 +75,8 @@
     customRevRowId: null,
     pomodoro: {
       totalSeconds: 50 * 60,
-      remainingSeconds: 50 * 60,
+      remainingMs: 50 * 60 * 1000,
+      deadline: 0,
       running: false,
       timerId: null
     },
@@ -97,7 +98,7 @@
   /**
    * اتصال یک جفت <select> ماه و روز به یکدیگر (بسیار ساده و سریع برای کاربر!)
    */
-  function setupMonthDayPair(monthSelectEl, daySelectEl, initialDateKey, onChangeCallback) {
+  function setupMonthDayPair(monthSelectEl, daySelectEl, initialDateKey, onChangeCallback, compact = false) {
     monthSelectEl.innerHTML = '';
     calendar.months.forEach(m => {
       monthSelectEl.add(new Option(m.label, m.monthKey));
@@ -107,7 +108,7 @@
       const mObj = calendar.months.find(m => m.monthKey === monthKey) || calendar.months[0];
       daySelectEl.innerHTML = '';
       mObj.days.forEach(d => {
-        daySelectEl.add(new Option(`${d.jdFa} (${d.weekdayName})`, d.dateKey));
+        daySelectEl.add(new Option(compact ? d.jdFa : `${d.jdFa} (${d.weekdayName})`, d.dateKey));
       });
       if (preferredDayKey && mObj.days.some(d => d.dateKey === preferredDayKey)) {
         daySelectEl.value = preferredDayKey;
@@ -150,31 +151,46 @@
   // =========================================================================
   // مدیریت مرورهای دلخواه (سازگار با داده‌های قبلی + آزادی کامل)
   // =========================================================================
+  function normalizeIntervals(arr) {
+    if (!Array.isArray(arr)) throw new Error('Invalid intervals');
+    const values = arr.map(n => {
+      const raw = toEnglishDigits(String(n)).trim();
+      if (!/^\d+$/.test(raw) || +raw < 1 || +raw > 600) throw new Error('Invalid interval');
+      return +raw;
+    });
+    return [...new Set(values)].sort((a, b) => a - b);
+  }
+
   function getDefaultIntervalsArray() {
     try {
-      const arr = JSON.parse(state.settings.default_intervals_json || 'null');
-      if (Array.isArray(arr)) {
-        return arr.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n > 0);
-      }
-    } catch (_) {}
-    return [1, 3, 7, 21, 60];
+      return normalizeIntervals(JSON.parse(state.settings.default_intervals_json));
+    } catch (_) {
+      return [1, 3, 7, 21, 60];
+    }
   }
 
   function parseIntervalsString(str) {
-    if (!str || !String(str).trim()) return [];
-    return toEnglishDigits(String(str))
-      .split(/[,\s،\-;/]+/)
-      .map(s => parseInt(s.trim(), 10))
-      .filter(n => Number.isFinite(n) && n > 0 && n <= 600);
+    const raw = toEnglishDigits(str).trim().replace(/(\d)\s*-\s*(?=\d)/g, '$1,');
+    if (!raw) return [];
+    const tokens = raw.split(/[,\s،;؛/]+/).filter(Boolean);
+    if (!tokens.length) throw new Error('Empty intervals');
+    return normalizeIntervals(tokens);
   }
 
   function addDaysToJalaliKey(baseDateKey, offsetDays) {
-    const idx = calendar.dateIndexMap[baseDateKey] ?? 0;
-    const target = Math.min(calendar.days.length - 1, Math.max(0, idx + Number(offsetDays || 0)));
-    return calendar.days[target].dateKey;
+    const index = calendar.dateIndexMap[baseDateKey];
+    if (!Number.isInteger(index) || !Number.isInteger(offsetDays) || offsetDays < 1) return null;
+    return calendar.days[index + offsetDays]?.dateKey || null;
+  }
+
+  function reportSkippedReviews(count) {
+    if (count > 0) {
+      showToast(`${toPersianDigits(count)} مرور بعد از ۳۱ اردیبهشت ۱۴۰۷ بود و ثبت نشد.`, 'info');
+    }
   }
 
   function getRowReviews(row) {
+    if (Array.isArray(row.custom_reviews)) return row.custom_reviews.map(rv => ({ ...rv }));
     if (row.custom_reviews && typeof row.custom_reviews === 'string' && row.custom_reviews.trim() !== '') {
       try {
         const parsed = JSON.parse(row.custom_reviews);
@@ -217,8 +233,8 @@
 
   function parseCompletedSubs(raw) {
     try {
-      const arr = JSON.parse(raw || '[]');
-      return Array.isArray(arr) ? arr : [];
+      const arr = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+      return Array.isArray(arr) ? [...new Set(arr.map(n => toPersianDigits(toEnglishDigits(n))))] : [];
     } catch (_) {
       return [];
     }
@@ -244,6 +260,15 @@
       return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
     } catch (_) {
       return {};
+    }
+  }
+
+  function isResourceUrl(value) {
+    try {
+      return typeof value === 'string' &&
+        ['http:', 'https:', 'file:', 'blob:'].includes(new URL(value, document.baseURI).protocol);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -284,7 +309,7 @@
         .replace(/\{chapter_title\}/g, encodeURIComponent(ch.title))
         .replace(/\{type\}/g, stageKey)
         .replace(/\{type_fa\}/g, encodeURIComponent(stageObj ? stageObj.label : stageKey));
-      return built;
+      return isResourceUrl(built) ? built : '';
     }
 
     return '';
@@ -292,10 +317,11 @@
 
   function finalizeResourceUrl(rawPath) {
     const p = String(rawPath || '').trim();
-    if (!p) return '';
-    if (/^(https?:|file:|blob:|\.?\/)/i.test(p)) return p;
+    if (!p || !isResourceUrl(p)) return '';
+    if (/^(https?:|file:|blob:|\.{0,2}\/)/i.test(p)) return p;
     const base = (state.settings.resource_base_url || window.CHAPTER_HTML_MANIFEST?.baseUrl || '').replace(/\/+$/, '');
-    return base ? `${base}/${p.replace(/^\/+/, '')}` : p;
+    const url = base ? `${base}/${p}` : p;
+    return isResourceUrl(url) ? url : '';
   }
 
   function countLinkedResourcesTotal() {
@@ -331,20 +357,28 @@
     }).join('');
   }
 
+  // تکمیل دستی را با ویرایش یک فهرست نیمه‌کاره لغو نکن.
+  function updateChapterProgress(row, wasComplete) {
+    const subs = curriculum.chapterMap[row.chapter_key]?.subchapters || [];
+    const checked = new Set(parseCompletedSubs(row.completed_subs));
+    const stages = getRowDoneStagesCount(row);
+    const allSubs = subs.length > 0 && subs.every(s => checked.has(s.number));
+    if (allSubs || stages === RESOURCE_TYPES.length) {
+      row.status = 'تکمیل‌شده';
+    } else if (wasComplete || row.status !== 'تکمیل‌شده') {
+      row.status = checked.size || stages ? 'در حال مطالعه' : 'برنامه‌ریزی‌شده';
+    }
+  }
+
   async function toggleRowStageDone(rowId, stageKey, forceDone = null) {
     const row = state.rows.find(r => r.id === rowId);
     if (!row) return;
     const doneMap = parseStagesDone(row.stages_done);
+    const wasComplete = RESOURCE_TYPES.every(t => doneMap[t.key]);
     doneMap[stageKey] = forceDone !== null ? Boolean(forceDone) : !doneMap[stageKey];
     row.stages_done = JSON.stringify(doneMap);
 
-    // به‌روزرسانی هوشمند وضعیت فصل بر اساس ۶ منبع
-    const completedCount = RESOURCE_TYPES.filter(t => doneMap[t.key]).length;
-    if (completedCount === RESOURCE_TYPES.length) {
-      row.status = 'تکمیل‌شده';
-    } else if (completedCount > 0 && row.status === 'برنامه‌ریزی‌شده') {
-      row.status = 'در حال مطالعه';
-    }
+    updateChapterProgress(row, wasComplete);
 
     saveLocalBackup();
     renderAll();
@@ -391,6 +425,13 @@
     const ovLinks = state.manifestOverrides[chapterKey] || {};
     const mfLinks = window.CHAPTER_HTML_MANIFEST?.chapters?.[chapterKey] || {};
 
+    const note = document.getElementById('chapterLinkNote');
+    const originalNames = [rowLinks.mindmap || ovLinks.mindmap || mfLinks.mindmap,
+      rowLinks.exam || ovLinks.exam || mfLinks.exam].join(' ');
+    const mismatch = (chapterKey === 'uro_ch_14' && originalNames.includes('در_مردان')) ||
+      (chapterKey === 'card_ch_34' && originalNames.includes('پاتولوژی_قلب'));
+    note.hidden = !mismatch;
+    if (mismatch) note.textContent = 'نام فایل با عنوان فصل فرق دارد. مسیرها بر اساس شمارهٔ فصل ثبت شده‌اند. محتوای فایل را بررسی کنید.';
     document.getElementById('chLinksInputsContainer').innerHTML = RESOURCE_TYPES.map(st => {
       const val = rowLinks[st.key] || ovLinks[st.key] || mfLinks[st.key] || '';
       return `
@@ -478,8 +519,9 @@
         : type === 'info'
         ? 'bg-slate-800 text-white'
         : 'bg-teal-700 text-white';
-    div.className = `toast-item pointer-events-auto rounded-xl px-3.5 py-2 shadow-lg text-xs font-extrabold flex items-center gap-2 ${cls}`;
+    div.className = `toast-item pointer-events-none rounded-xl px-3.5 py-2 shadow-lg text-xs font-extrabold flex items-center gap-2 ${cls}`;
     div.innerHTML = `<i class="fa-solid ${type === 'error' ? 'fa-circle-exclamation' : 'fa-check'}"></i><span>${escapeHtml(msg)}</span>`;
+    if (box.childElementCount >= 3) box.firstElementChild.remove();
     box.appendChild(div);
     setTimeout(() => {
       div.style.opacity = '0';
@@ -487,12 +529,12 @@
     }, 2600);
   }
 
-  function setSaveStatus(txt, busy = false) {
+  function setSaveStatus(txt, busy = false, error = false) {
     const el = document.getElementById('saveStatusBadge');
     if (!el) return;
-    el.innerHTML = busy
-      ? `<i class="fa-solid fa-spinner fa-spin"></i><span>${escapeHtml(txt)}</span>`
-      : `<i class="fa-solid fa-cloud-check"></i><span>${escapeHtml(txt)}</span>`;
+    const icon = error ? 'fa-triangle-exclamation' : busy ? 'fa-spinner fa-spin' : 'fa-circle-check';
+    el.classList.toggle('save-error', error);
+    el.innerHTML = `<i class="fa-solid ${icon}"></i><span>${escapeHtml(txt)}</span>`;
   }
 
   async function copyText(text) {
@@ -513,6 +555,7 @@
       ok = document.execCommand('copy');
     } catch (_) {}
     ta.remove();
+    if (!ok) showToast('کپی انجام نشد. دسترسی مرورگر به کلیپ‌بورد را بررسی کنید.', 'error');
     return ok;
   }
 
@@ -527,28 +570,45 @@
       ? state.settings.copy_format
       : 'checklist_with_header';
 
-    await copyText(formatSubchaptersForCopy(ch, fmt, done));
+    if (!await copyText(formatSubchaptersForCopy(ch, fmt, done))) return;
     if (btn) {
-      const old = btn.innerHTML;
+      // شمارندهٔ زیرفصل‌ها درون همین دکمه است و باید در طول بازخورد کپی قابل به‌روزرسانی بماند.
       btn.classList.add('copied');
-      btn.innerHTML = `<i class="fa-solid fa-check"></i><span>کپی شد!</span>`;
-      setTimeout(() => {
-        btn.classList.remove('copied');
-        btn.innerHTML = old;
-      }, 1300);
+      setTimeout(() => btn.classList.remove('copied'), 1300);
     }
     showToast(`زیرفصل‌های «${ch.bookTitle} - فصل ${ch.number}» کپی شد!`);
   }
 
   // =========================================================================
-  // دیتابیس ابری (`tables/study_plan_rows` و `tables/planner_settings`)
+  // در سرور پایتون و حالت فایل مستقیم، ذخیره‌سازی محلی است.
   // =========================================================================
+  let useTables = !window.__SERVER_STORAGE__ && location.protocol !== 'file:';
+
+  function showLocalStatus() {
+    if (window.__DISK_STORAGE_STATUS__ === 'conflict') {
+      setSaveStatus('تداخل ذخیره‌سازی', false, true);
+      document.getElementById('storageConflict').hidden = false;
+    } else if (window.__DISK_STORAGE_STATUS__ === 'retry') {
+      setSaveStatus('خطای ذخیره روی دیسک، تلاش مجدد…', false, true);
+    } else if (window.__DISK_STORAGE_STATUS__ === 'pending') {
+      setSaveStatus('در حال ذخیره…', true);
+    } else {
+      setSaveStatus(window.__DISK_STORAGE_ACTIVE__ ? 'ذخیره روی دیسک' : 'حافظه مرورگر');
+    }
+  }
+
+  window.addEventListener('planner-storage-status', showLocalStatus);
+
   function saveLocalBackup() {
     try {
       localStorage.setItem(LOCAL_BACKUP_ROWS_KEY, JSON.stringify(state.rows));
       localStorage.setItem(LOCAL_BACKUP_SETTINGS_KEY, JSON.stringify(state.settings));
       localStorage.setItem(LOCAL_MANIFEST_KEY, JSON.stringify(state.manifestOverrides));
-    } catch (_) {}
+      if (!useTables) showLocalStatus();
+    } catch (_) {
+      setSaveStatus('خطای ذخیره در مرورگر', false, true);
+      showToast('تغییرات ذخیره نشد. پیش از بستن صفحه فایل پشتیبان بگیرید.', 'error');
+    }
   }
 
   async function fetchTableAll(name) {
@@ -575,60 +635,71 @@
       }
     } catch (_) {}
 
-    try {
-      const [sRows, pRows] = await Promise.all([
-        fetchTableAll('planner_settings'),
-        fetchTableAll('study_plan_rows')
-      ]);
-
-      if (sRows.length > 0) {
-        const s = sRows[0];
-        const fallback = [s.interval_1 || 1, s.interval_2 || 3, s.interval_3 || 7, s.interval_4 || 21, s.interval_5 || 60].filter(Boolean);
-        state.settings = {
-          id: s.id || 'default_settings',
-          default_intervals_json: s.default_intervals_json !== undefined && s.default_intervals_json !== null
-            ? s.default_intervals_json
-            : JSON.stringify(fallback),
-          interval_1: Number(s.interval_1) || 1,
-          interval_2: Number(s.interval_2) || 3,
-          interval_3: Number(s.interval_3) || 7,
-          interval_4: Number(s.interval_4) || 21,
-          interval_5: Number(s.interval_5) || 60,
-          copy_format: s.copy_format || 'checklist_with_header',
-          daily_target_hours: Number(s.daily_target_hours) || 8,
-          theme: s.theme === 'dark' ? 'dark' : 'light',
-          resource_base_url: s.resource_base_url || window.CHAPTER_HTML_MANIFEST?.baseUrl || '',
-          resource_url_template: s.resource_url_template || window.CHAPTER_HTML_MANIFEST?.urlTemplate || '',
-          resource_open_mode: s.resource_open_mode || window.CHAPTER_HTML_MANIFEST?.openMode || 'new_tab',
-          planner_sort_mode: s.planner_sort_mode || 'book_chapter_asc',
-          planner_group_by_book: s.planner_group_by_book !== undefined && s.planner_group_by_book !== null ? Boolean(s.planner_group_by_book) : true
-        };
-      }
-      state.rows = pRows;
-
-      if (!(calendar.realTodayJalali in calendar.dateIndexMap) && state.rows.length > 0) {
-        const validDates = state.rows.map(r => r.study_date).filter(d => d && d in calendar.dateIndexMap).sort();
-        if (validDates.length > 0) {
-          state.focusDateKey = validDates[0];
-          state.selectedCalDateKey = validDates[0];
-          state.calendarMonthKey = validDates[0].slice(0, 7);
-        }
-      }
-      saveLocalBackup();
-      setSaveStatus('ذخیره خودکار');
-    } catch (_) {
+    if (useTables) {
       try {
-        const r = JSON.parse(localStorage.getItem(LOCAL_BACKUP_ROWS_KEY) || 'null');
-        const s = JSON.parse(localStorage.getItem(LOCAL_BACKUP_SETTINGS_KEY) || 'null');
-        if (Array.isArray(r)) state.rows = r;
-        if (s) state.settings = { ...state.settings, ...s };
-      } catch (_) {}
-      setSaveStatus(window.__DISK_STORAGE_ACTIVE__ ? 'ذخیره روی دیسک' : 'حافظه مرورگر');
+        await loadTables();
+        saveLocalBackup();
+        setSaveStatus('ذخیره خودکار');
+      } catch (_) {
+        useTables = false;
+      }
+    }
+    if (!useTables) {
+      try {
+        const rows = JSON.parse(localStorage.getItem(LOCAL_BACKUP_ROWS_KEY) || 'null');
+        const settings = JSON.parse(localStorage.getItem(LOCAL_BACKUP_SETTINGS_KEY) || 'null');
+        if (Array.isArray(rows)) state.rows = rows;
+        if (settings) state.settings = { ...state.settings, ...settings };
+        showLocalStatus();
+      } catch (_) {
+        setSaveStatus('خطای خواندن اطلاعات', false, true);
+      }
+    }
+    if (!(calendar.realTodayJalali in calendar.dateIndexMap)) {
+      showToast('تاریخ دستگاه خارج از تقویم برنامه است. نزدیک‌ترین روز تقویم نمایش داده می‌شود.', 'info');
     }
     applyTheme(state.settings.theme);
   }
 
+  async function loadTables() {
+    const [sRows, pRows] = await Promise.all([
+      fetchTableAll('planner_settings'),
+      fetchTableAll('study_plan_rows')
+    ]);
+
+    if (sRows.length > 0) {
+      const s = sRows[0];
+      const fallback = [s.interval_1 || 1, s.interval_2 || 3, s.interval_3 || 7, s.interval_4 || 21, s.interval_5 || 60].filter(Boolean);
+      state.settings = {
+        ...engine.preferences(s),
+        id: s.id || 'default_settings',
+        default_intervals_json: s.default_intervals_json !== undefined && s.default_intervals_json !== null
+          ? s.default_intervals_json
+          : JSON.stringify(fallback),
+        interval_1: Number(s.interval_1) || 1,
+        interval_2: Number(s.interval_2) || 3,
+        interval_3: Number(s.interval_3) || 7,
+        interval_4: Number(s.interval_4) || 21,
+        interval_5: Number(s.interval_5) || 60,
+        copy_format: s.copy_format || 'checklist_with_header',
+        daily_target_hours: Number(s.daily_target_hours) || 8,
+        theme: s.theme === 'dark' ? 'dark' : 'light',
+        resource_base_url: s.resource_base_url || window.CHAPTER_HTML_MANIFEST?.baseUrl || '',
+        resource_url_template: s.resource_url_template || window.CHAPTER_HTML_MANIFEST?.urlTemplate || '',
+        resource_open_mode: s.resource_open_mode || window.CHAPTER_HTML_MANIFEST?.openMode || 'new_tab',
+        planner_sort_mode: s.planner_sort_mode || 'book_chapter_asc',
+        planner_group_by_book: s.planner_group_by_book !== undefined && s.planner_group_by_book !== null ? Boolean(s.planner_group_by_book) : true
+      };
+    }
+    state.rows = pRows;
+  }
+
+  function localRow(payload) {
+    return { ...payload, id: payload.id || `local_${Date.now()}_${Math.random().toString(36).slice(2, 10)}` };
+  }
+
   async function createRowApi(payload) {
+    if (!useTables) return localRow(payload);
     setSaveStatus('ذخیره...', true);
     try {
       const res = await fetch('tables/study_plan_rows', {
@@ -642,11 +713,12 @@
       return created;
     } catch (_) {
       setSaveStatus(window.__DISK_STORAGE_ACTIVE__ ? 'ذخیره روی دیسک' : 'ذخیره در مرورگر');
-      return { ...payload, id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` };
+      return localRow(payload);
     }
   }
 
   async function patchRowApi(id, patch) {
+    if (!useTables) return;
     setSaveStatus('ذخیره...', true);
     try {
       const res = await fetch(`tables/study_plan_rows/${encodeURIComponent(id)}`, {
@@ -668,6 +740,7 @@
           }
         }
       }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSaveStatus('ذخیره شد');
     } catch (_) {
       setSaveStatus(window.__DISK_STORAGE_ACTIVE__ ? 'ذخیره روی دیسک' : 'ذخیره محلی');
@@ -675,14 +748,19 @@
   }
 
   async function deleteRowApi(id) {
+    if (!useTables) return;
     try {
-      await fetch(`tables/study_plan_rows/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const res = await fetch(`tables/study_plan_rows/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSaveStatus('حذف شد');
-    } catch (_) {}
+    } catch (_) {
+      setSaveStatus('حذف فقط در مرورگر', false, true);
+    }
   }
 
   async function saveSettingsApi() {
     saveLocalBackup();
+    if (!useTables) return;
     try {
       const res = await fetch(`tables/planner_settings/${encodeURIComponent(state.settings.id || 'default_settings')}`, {
         method: 'PATCH',
@@ -699,16 +777,112 @@
     } catch (_) {}
   }
 
+  // ابتدا کل فایل را بررسی می‌کنیم تا خطا در یک ردیف، بخشی از پشتیبان را وارد نکند.
+  function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function mergeResourceLinks(chapters) {
+    if (!isRecord(chapters)) throw new Error('Invalid chapter map');
+    const links = { ...state.manifestOverrides };
+    for (const [key, values] of Object.entries(chapters)) {
+      if (!Object.hasOwn(curriculum.chapterMap, key)) continue;
+      if (!isRecord(values)) throw new Error('Invalid links');
+      const entry = { ...links[key] };
+      for (const { key: type } of RESOURCE_TYPES) {
+        if (!Object.hasOwn(values, type)) continue;
+        if (!isResourceUrl(values[type])) throw new Error('Invalid URL');
+        entry[type] = values[type];
+      }
+      links[key] = entry;
+    }
+    return links;
+  }
+
+  function prepareBackup(data) {
+    if (!Array.isArray(data?.rows) || !isRecord(data.settings ?? {})) {
+      throw new Error('Invalid backup');
+    }
+    const settings = { ...state.settings };
+    for (const [key, value] of Object.entries(data.settings || {})) {
+      if (key === 'id' || !Object.hasOwn(settings, key)) continue;
+      if (typeof value !== typeof settings[key]) throw new Error('Invalid setting');
+      settings[key] = value;
+    }
+    settings.default_intervals_json = JSON.stringify(normalizeIntervals(JSON.parse(settings.default_intervals_json)));
+    const prefs = engine.preferences(settings);
+    if (Object.keys(StudyEngine.limits).some(k => settings[k] !== prefs[k]) ||
+        settings.rest_days !== prefs.rest_days || (settings.target_date && settings.target_date !== prefs.target_date) ||
+        !['light', 'dark'].includes(settings.theme) || !['modal', 'new_tab'].includes(settings.resource_open_mode)) {
+      throw new Error('Invalid planner settings');
+    }
+    const links = mergeResourceLinks(data.manifestOverrides ?? {});
+    const ids = new Set(state.rows.map(r => String(r.id)));
+    const rows = [];
+    for (const row of data.rows) {
+      if (!isRecord(row) || !Object.hasOwn(curriculum.chapterMap, row.chapter_key) ||
+          !Object.hasOwn(calendar.dateIndexMap, row.study_date) || typeof row.study_date !== 'string') {
+        throw new Error('Invalid chapter or date');
+      }
+      const ch = curriculum.chapterMap[row.chapter_key];
+      const id = String(row.id || `import_${ch.key}_${row.study_date}`);
+      if (ids.has(id)) continue;
+      if (row.status != null && !['تکمیل‌شده', 'در حال مطالعه', 'برنامه‌ریزی‌شده'].includes(row.status)) throw new Error('Invalid status');
+      const clean = { ...row, id, chapter_key: ch.key, book_id: ch.bookId,
+        book_title: ch.bookTitle, chapter_title: ch.fullLabel, subchapter_count: ch.subchapters.length };
+      clean.status ||= 'برنامه‌ریزی‌شده';
+      for (const key of ['study_minutes', 'test_count', 'test_accuracy']) {
+        if (row[key] == null || row[key] === '') continue;
+        const n = Number(row[key]);
+        if (!['string', 'number'].includes(typeof row[key]) || !Number.isFinite(n) || n < 0 ||
+            (key === 'test_accuracy' ? n > 100 : !Number.isSafeInteger(n))) throw new Error('Invalid score or time');
+        clean[key] = n;
+      }
+      if (row.accuracy_recorded != null && typeof row.accuracy_recorded !== 'boolean') throw new Error('Invalid score flag');
+      for (const key of ['stages_done', 'resource_links']) {
+        if (!row[key]) continue;
+        const values = typeof row[key] === 'string' ? JSON.parse(row[key]) : row[key];
+        if (!isRecord(values) || Object.values(values).some(v => key === 'stages_done' ?
+            typeof v !== 'boolean' : v !== '' && !isResourceUrl(v))) throw new Error('Invalid resources');
+      }
+      const reviews = Array.isArray(row.custom_reviews) ? row.custom_reviews :
+        row.custom_reviews ? JSON.parse(row.custom_reviews) : getRowReviews(row);
+      if (!Array.isArray(reviews) || reviews.some(rv => !isRecord(rv) ||
+          typeof rv.date !== 'string' || !Object.hasOwn(calendar.dateIndexMap, rv.date) ||
+          (rv.done != null && typeof rv.done !== 'boolean') ||
+          (rv.original_date != null && (typeof rv.original_date !== 'string' ||
+          !Object.hasOwn(calendar.dateIndexMap, rv.original_date) || rv.original_date > rv.date)))) {
+        throw new Error('Invalid review');
+      }
+      const checked = Array.isArray(row.completed_subs) ? row.completed_subs : JSON.parse(row.completed_subs || '[]');
+      if (!Array.isArray(checked)) throw new Error('Invalid checklist');
+      const subNumbers = new Map(ch.subchapters.map(sub => [toEnglishDigits(sub.number), sub.number]));
+      const unique = [...new Set(checked.map(n => subNumbers.get(toEnglishDigits(n))))];
+      if (unique.includes(undefined)) throw new Error('Unknown subchapter');
+      if (row.completed_subs) clean.completed_subs = JSON.stringify(unique);
+      syncRowReviewsFields(clean, reviews);
+      for (const key of ['gs_project_id', 'gs_table_name', 'created_at', 'updated_at']) delete clean[key];
+      ids.add(id);
+      rows.push(clean);
+    }
+    return { settings, links, rows };
+  }
+
   // =========================================================================
   // جستجوگر فوری سرفصل‌ها (Omnibox — بدون نیاز به ۲ منوی کشویی سنگین!)
   // =========================================================================
   function selectActiveOmniChapter(chapterKey, fillInputText = false) {
     const ch = curriculum.chapterMap[chapterKey];
+    state.selectedChapterKey = ch?.key || '';
+    for (const id of ['btnQuickAddChapter', 'btnQuickCopySubs', 'btnPreviewSelectedSubs']) {
+      document.getElementById(id).disabled = !ch;
+    }
+    document.getElementById('selectedChapterLabel').textContent = ch
+      ? `${ch.bookTitle} — فصل ${ch.number}: ${ch.title}`
+      : 'از نتایج جستجو یک فصل انتخاب کنید.';
+    document.getElementById('quickSubCountBadge').textContent = ch
+      ? `(${toPersianDigits(ch.subchapters.length)})` : '';
     if (!ch) return;
-    state.selectedChapterKey = ch.key;
-
-    document.getElementById('selectedChapterLabel').textContent = `${ch.bookTitle} — فصل ${ch.number}: ${ch.title}`;
-    document.getElementById('quickSubCountBadge').textContent = `(${toPersianDigits(ch.subchapters.length)})`;
 
     if (fillInputText) {
       const inp = document.getElementById('omniChapterInput');
@@ -718,18 +892,25 @@
     document.getElementById('omniResultsDropdown').classList.add('hidden');
   }
 
-  function renderOmniDropdown(query) {
-    const dropdown = document.getElementById('omniResultsDropdown');
-    const q = query.trim().toLowerCase();
+  function normalizeSearch(text) {
+    return toEnglishDigits(text).toLowerCase().replace(/ي/g, 'ی').replace(/ك/g, 'ک')
+      .replace(/[\s\u200c:—]+/g, ' ').trim();
+  }
 
+  function chapterMatches(ch, query) {
+    return normalizeSearch(`${ch.bookTitle} ${ch.fullLabel}`).includes(query) ||
+      ch.subchapters.some(s => normalizeSearch(s.title).includes(query));
+  }
+
+  function renderOmniDropdown(query, edited = false) {
+    const dropdown = document.getElementById('omniResultsDropdown');
+    const q = normalizeSearch(query);
     const matches = q
-      ? ALL_CHAPTERS.filter(
-          ch =>
-            ch.title.toLowerCase().includes(q) ||
-            ch.bookTitle.toLowerCase().includes(q) ||
-            ch.subchapters.some(s => s.title.toLowerCase().includes(q))
-        ).slice(0, 25)
+      ? ALL_CHAPTERS.filter(ch => chapterMatches(ch, q)).slice(0, 25)
       : ALL_CHAPTERS.slice(0, 20);
+
+    // پس از ویرایش جستجو، دکمهٔ افزودن نباید به فصل قبلی اشاره کند.
+    if (edited) selectActiveOmniChapter(matches.length === 1 ? matches[0].key : null);
 
     if (matches.length === 0) {
       dropdown.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">فصلی با این عبارت پیدا نشد.</div>`;
@@ -762,17 +943,18 @@
   // =========================================================================
   // افزودن فصل به برنامه با ۱ کلیک
   // =========================================================================
-  async function addChapterQuick(chapterKey, dateKey) {
-    const ch = curriculum.chapterMap[chapterKey] || ALL_CHAPTERS[0];
-    const targetDate = dateKey || quickDatePair.getDate() || state.focusDateKey;
-    const intervals = getDefaultIntervalsArray();
-
-    const initialRevs = intervals.map((off, i) => ({
-      id: `rev_${Date.now()}_${i}`,
-      label: `+${toPersianDigits(off)} روز`,
-      date: addDaysToJalaliKey(targetDate, off),
-      done: false
-    }));
+  function buildStudyRow(ch, targetDate, intervals) {
+    const initialRevs = [];
+    for (const off of intervals) {
+      const date = addDaysToJalaliKey(targetDate, off);
+      if (!date) continue;
+      initialRevs.push({
+        id: `rev_${Date.now()}_${initialRevs.length}`,
+        label: `+${toPersianDigits(off)} روز`,
+        date,
+        done: false
+      });
+    }
 
     const payload = {
       chapter_key: ch.key,
@@ -782,36 +964,68 @@
       subchapter_count: ch.subchapters.length,
       study_date: targetDate,
       status: 'برنامه‌ریزی‌شده',
-      priority: 'خیلی بالا (پرتکرار)',
+      priority: '',
       study_minutes: 0,
       test_count: 0,
       test_accuracy: 0,
+      accuracy_recorded: false,
       completed_subs: '[]',
       notes: ''
     };
     syncRowReviewsFields(payload, initialRevs);
+    return { payload, skipped: intervals.length - initialRevs.length };
+  }
+
+  async function addChapterQuick(chapterKey, dateKey) {
+    const ch = curriculum.chapterMap[chapterKey];
+    if (!ch) return;
+    const targetDate = dateKey || quickDatePair.getDate() || state.focusDateKey;
+    if (state.rows.some(r => r.chapter_key === chapterKey && r.study_date === targetDate)) {
+      return showToast('این فصل قبلاً برای همین روز ثبت شده است.', 'info');
+    }
+    const dates = new Set(state.rows.filter(r => r.chapter_key === chapterKey).flatMap(getRowReviews).map(r => r.date));
+    const intervals = getDefaultIntervalsArray();
+    const eligible = intervals.filter(n => !dates.has(addDaysToJalaliKey(targetDate, n)));
+    const { payload, skipped } = buildStudyRow(ch, targetDate, eligible);
 
     const created = await createRowApi(payload);
     state.rows.unshift(created);
     saveLocalBackup();
 
     // بردن خودکار نمای امروز روی همان تاریخ تا کاربر بلافاصله ببیند اضافه شده است!
-    state.focusDateKey = targetDate;
+    state.focusDateKey = state.selectedCalDateKey = targetDate;
+    state.calendarMonthKey = targetDate.slice(0, 7);
     focusDatePair.setDate(targetDate);
 
     renderAll();
     showToast(`«${ch.bookTitle} - فصل ${ch.number}» برای ${formatShortJalali(targetDate)} اضافه شد!`);
+    reportSkippedReviews(skipped);
+    if (eligible.length < intervals.length) showToast('موعدهای مشترک این فصل فقط یک بار در برنامه ثبت شدند.', 'info');
   }
 
   // =========================================================================
   // افزودن مرور تک‌کلیکی روی خود کارت (بدون نیاز به باز کردن هیچ پنجره‌ای!)
   // =========================================================================
+  function reviewAllowed(row, date) {
+    if (!date || date <= row.study_date) {
+      showToast('موعد مرور باید بعد از روز مطالعه باشد.', 'error');
+      return false;
+    }
+    if (state.rows.some(r => r.chapter_key === row.chapter_key && getRowReviews(r).some(rv => rv.date === date))) {
+      showToast('این فصل در این روز مرور دارد.', 'info');
+      return false;
+    }
+    return true;
+  }
+
   async function quickAddReviewOffsetToRow(rowId, offsetDays) {
     const row = state.rows.find(r => r.id === rowId);
     if (!row) return;
     const revs = getRowReviews(row);
     const targetDate = addDaysToJalaliKey(row.study_date || state.focusDateKey, offsetDays);
+    if (!targetDate) return showToast('تاریخ مرور خارج از بازهٔ تقویم است.', 'error');
 
+    if (!reviewAllowed(row, targetDate)) return;
     revs.push({
       id: `rev_${Date.now()}`,
       label: `+${toPersianDigits(offsetDays)}ر`,
@@ -855,14 +1069,14 @@
   // بروزرسانی آمارهای سربرگ
   // =========================================================================
   function renderTopCounters() {
-    const planned = state.rows.length;
-    const completed = state.rows.filter(r => r.status === 'تکمیل‌شده').length;
+    const { planned, done: completed } = engine.coverage(state.rows);
 
+    const today = engine.today();
     let dueCount = 0;
     state.rows.forEach(r => {
-      if (r.study_date === state.focusDateKey && r.status !== 'تکمیل‌شده') dueCount++;
+      if (r.study_date === today && r.status !== 'تکمیل‌شده') dueCount++;
       getRowReviews(r).forEach(rv => {
-        if (!rv.done && rv.date && rv.date <= state.focusDateKey) dueCount++;
+        if (!rv.done && rv.date && rv.date <= today) dueCount++;
       });
     });
 
@@ -880,6 +1094,7 @@
   // تب ۱: «امروز من» (خلوت، متمرکز و لذت‌بخش)
   // =========================================================================
   function renderTodayView() {
+    progress.renderDay();
     const dayIdx = calendar.dateIndexMap[state.focusDateKey] ?? 0;
     const dayObj = calendar.days[dayIdx];
     focusDatePair.setDate(dayObj.dateKey);
@@ -890,7 +1105,8 @@
 
     // ۱. مطالعه‌های امروز
     const studies = state.rows.filter(r => r.study_date === dayObj.dateKey);
-    document.getElementById('todayStudyCount').textContent = `${toPersianDigits(studies.length)} فصل`;
+    document.getElementById('todayStudyCount').textContent = studies.length ?
+      `${toPersianDigits(studies.filter(r => r.status !== 'تکمیل‌شده').length)} از ${toPersianDigits(studies.length)} نوبت باقی مانده` : '۰ نوبت';
 
     const studyEl = document.getElementById('todayStudyContainer');
     if (studies.length === 0) {
@@ -958,16 +1174,24 @@
 
     // ۲. مرورهای امروز و جامانده‌ها
     const todayRevs = [];
-    const overdueRevs = [];
+    const currentDay = dayObj.dateKey === engine.today();
+    const overdueRevs = currentDay ? engine.overdue(state.rows, engine.today()) : [];
+    const missed = currentDay ? engine.missedStudies(state.rows) : [];
+    const box = document.getElementById('missedStudies');
+    box.hidden = !missed.length;
+    box.innerHTML = missed.length ? `<summary>${toPersianDigits(missed.length)} نوبت ناتمام از روزهای قبل</summary>
+      <div>${missed.map(r => `<button data-go-day="${r.study_date}"><span>${escapeHtml(r.book_title)} · ${escapeHtml(r.chapter_title)}</span>
+        <b>${formatShortJalali(r.study_date)}</b></button>`).join('')}</div>` : '';
     state.rows.forEach(row => {
       getRowReviews(row).forEach((rv, idx) => {
         if (!rv.date) return;
         if (rv.date === dayObj.dateKey) todayRevs.push({ row, rv, idx });
-        else if (!rv.done && rv.date < dayObj.dateKey) overdueRevs.push({ row, rv, idx });
+
       });
     });
 
-    document.getElementById('todayReviewCount').textContent = `${toPersianDigits(todayRevs.length)} مرور`;
+    document.getElementById('todayReviewCount').textContent = todayRevs.length ?
+      `${toPersianDigits(todayRevs.filter(t => !t.rv.done).length)} از ${toPersianDigits(todayRevs.length)} مرور باقی مانده` : '۰ مرور';
     const revEl = document.getElementById('todayReviewContainer');
     if (todayRevs.length === 0) {
       revEl.innerHTML = `<div class="app-subtle rounded-xl p-6 text-center text-xs text-slate-400">برای این روز مروری تنظیم نشده است.</div>`;
@@ -1013,10 +1237,10 @@
       document.getElementById('overdueCountText').textContent = toPersianDigits(overdueRevs.length);
       document.getElementById('overdueItemsContainer').innerHTML = overdueRevs
         .map(
-          ({ row, rv, idx }) => `
+          ({ row, rv, idx, daysLate, accuracy }) => `
           <div class="app-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
             <div class="min-w-0">
-              <div class="text-[11px] text-rose-500 font-bold">${formatShortJalali(rv.date)} • ${escapeHtml(row.book_title)}</div>
+              <div class="text-[11px] text-rose-500 font-bold">${toPersianDigits(daysLate)} روز تأخیر • ${escapeHtml(row.book_title)}${accuracy === null ? '' : ' • ' + toPersianDigits(accuracy) + '٪ صحیح'}</div>
               <div class="font-extrabold truncate">${escapeHtml(row.chapter_title)}</div>
             </div>
             <button type="button" data-action="toggle-rev" data-id="${escapeHtml(row.id)}" data-rev-idx="${idx}"
@@ -1118,14 +1342,14 @@
   }
 
   function getFilteredRows() {
-    const q = state.filters.search.trim().toLowerCase();
+    const q = normalizeSearch(state.filters.search);
     const mode = state.settings.planner_sort_mode || 'book_chapter_asc';
     return state.rows
       .filter(r => {
         if (state.filters.book !== 'all' && r.book_id !== state.filters.book) return false;
         if (state.filters.status !== 'all' && r.status !== state.filters.status) return false;
         if (q) {
-          const hay = `${r.book_title || ''} ${r.chapter_title || ''} ${r.notes || ''}`.toLowerCase();
+          const hay = normalizeSearch(`${r.book_title || ''} ${r.chapter_title || ''} ${r.notes || ''}`);
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1146,8 +1370,8 @@
       .map((rv, idx) => {
         let cls = '';
         if (rv.done) cls = 'done';
-        else if (rv.date === state.focusDateKey) cls = 'today';
-        else if (rv.date && rv.date < state.focusDateKey) cls = 'overdue';
+        else if (rv.date === engine.today()) cls = 'today';
+        else if (rv.date && rv.date < engine.today()) cls = 'overdue';
 
         return `
           <span class="rev-tag ${cls}">
@@ -1259,7 +1483,7 @@
           <div class="app-subtle rounded-xl p-3 grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
             <div>
               <label class="block text-[10px] font-bold text-slate-400 mb-1">مدت مطالعه (دقیقه)</label>
-              <input type="number" min="0" step="10" value="${Number(row.study_minutes) || 0}"
+              <input type="number" min="0" step="1" value="${Number(row.study_minutes) || 0}"
                 data-action="edit-num" data-field="study_minutes" data-id="${escapeHtml(row.id)}"
                 class="app-input w-full px-2.5 py-1 font-bold text-center" />
             </div>
@@ -1271,7 +1495,7 @@
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-400 mb-1">درصد صحیح</label>
-              <input type="number" min="0" max="100" value="${Number(row.test_accuracy) || 0}"
+              <input type="number" min="0" max="100" step="any" placeholder="—" value="${row.accuracy_recorded === false || row.test_accuracy == null ? '' : Number(row.test_accuracy) || 0}"
                 data-action="edit-num" data-field="test_accuracy" data-id="${escapeHtml(row.id)}"
                 class="app-input w-full px-2.5 py-1 font-bold text-emerald-600 text-center" />
             </div>
@@ -1322,8 +1546,8 @@
         // داخل هر کتاب هم بر اساس همان معیار Sort انتخابی (به‌طور پیش‌فرض ترتیب شماره فصل ۱، ۲، ۳...) چیده می‌شوند
         bookRows.sort((a, b) => comparePlannerRows(a, b, state.settings.planner_sort_mode));
 
-        const doneCount = bookRows.filter(r => r.status === 'تکمیل‌شده').length;
-        const pct = Math.round((doneCount / bookRows.length) * 100);
+        const { planned, done: doneCount } = engine.coverage(bookRows);
+        const pct = Math.round(doneCount / planned * 100);
         const isCollapsed = state.collapsedBooks.has(book.id);
 
         groupedHtml.push(`
@@ -1339,7 +1563,7 @@
                   <div class="flex items-center gap-2 flex-wrap">
                     <h2 class="text-sm sm:text-base font-black">${escapeHtml(book.title)}</h2>
                     <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full app-subtle">
-                      ${toPersianDigits(bookRows.length)} فصل در برنامه (از ${toPersianDigits(book.chapterCount)})
+                      ${toPersianDigits(planned)} فصل از ${toPersianDigits(book.chapterCount)}${bookRows.length !== planned ? " · " + toPersianDigits(bookRows.length) + " نوبت" : ""}
                     </span>
                   </div>
                 </div>
@@ -1347,7 +1571,7 @@
 
               <div class="flex items-center gap-3 shrink-0">
                 <div class="hidden sm:flex items-center gap-2 text-xs font-bold text-slate-500">
-                  <span>${toPersianDigits(doneCount)} از ${toPersianDigits(bookRows.length)} تکمیل (${toPersianDigits(pct)}٪)</span>
+                  <span>${toPersianDigits(doneCount)} از ${toPersianDigits(planned)} تکمیل (${toPersianDigits(pct)}٪)</span>
                   <div class="w-20 h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                     <div class="h-full rounded-full transition-all" style="width:${pct}%; background-color:${book.color}"></div>
                   </div>
@@ -1383,7 +1607,7 @@
   // =========================================================================
   function renderBankView() {
     const tabsEl = document.getElementById('bankBookTabs');
-    const q = state.bankFilters.search.trim().toLowerCase();
+    const q = normalizeSearch(state.bankFilters.search);
 
     tabsEl.innerHTML =
       `<button type="button" data-bank-book="all" class="px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0 transition ${
@@ -1408,13 +1632,7 @@
     curriculum.books.forEach(b => {
       if (state.bankFilters.book !== 'all' && b.id !== state.bankFilters.book) return;
       b.chapters.forEach(ch => {
-        if (q) {
-          const match =
-            ch.title.toLowerCase().includes(q) ||
-            b.title.toLowerCase().includes(q) ||
-            ch.subchapters.some(s => s.title.toLowerCase().includes(q));
-          if (!match) return;
-        }
+        if (q && !chapterMatches(ch, q)) return;
         const inPlan = plannedSet.has(ch.key);
         items.push(`
           <div class="app-surface rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-teal-500 transition">
@@ -1455,8 +1673,7 @@
   // =========================================================================
   function renderCalendarAndStatsView() {
     // کارت‌های خلاصه
-    const planned = state.rows.length;
-    const completed = state.rows.filter(r => r.status === 'تکمیل‌شده').length;
+    const { planned, done: completed } = engine.coverage(state.rows);
     let rDone = 0, rTotal = 0, mins = 0, tests = 0;
     state.rows.forEach(r => {
       const revs = getRowReviews(r);
@@ -1468,7 +1685,7 @@
 
     document.getElementById('statPlanned').textContent = toPersianDigits(planned);
     document.getElementById('statCompleted').textContent = toPersianDigits(completed);
-    document.getElementById('statReviews').textContent = `${toPersianDigits(rDone)} / ${toPersianDigits(rTotal)}`;
+    document.getElementById('statReviews').textContent = `${toPersianDigits(rDone)} از ${toPersianDigits(rTotal)}`;
     document.getElementById('statHoursTests').textContent = `${toPersianDigits((mins / 60).toFixed(1))} س | ${toPersianDigits(tests)} تست`;
 
     // تقویم ماهانه
@@ -1487,7 +1704,7 @@
 
     const cells = [];
     for (let i = 0; i < mObj.days[0].persianWeekdayCol; i++) {
-      cells.push(`<div class="hidden sm:block opacity-20 app-subtle rounded-xl"></div>`);
+      cells.push(`<div aria-hidden="true" class="opacity-20 app-subtle rounded-xl"></div>`);
     }
 
     mObj.days.forEach(d => {
@@ -1497,20 +1714,22 @@
       const sel = d.dateKey === state.selectedCalDateKey;
 
       cells.push(`
-        <div data-cal-pick="${d.dateKey}" class="cal-day-cell ${sel ? 'selected-day' : ''}">
+        <button type="button" data-cal-pick="${d.dateKey}" aria-pressed="${sel}"
+          aria-label="${d.prettyLabel}، ${toPersianDigits(sCount)} نوبت مطالعه و ${toPersianDigits(rPending)} مرور باقی‌مانده" class="cal-day-cell ${sel ? 'selected-day' : ''}">
           <div class="flex justify-between items-center">
             <span class="text-xs font-black ${d.isFriday ? 'text-rose-500' : ''}">${d.jdFa}</span>
           </div>
           <div class="space-y-0.5 mt-1">
-            ${sCount > 0 ? `<div class="text-[10px] font-bold bg-teal-500/15 text-teal-700 dark:text-teal-300 rounded px-1 truncate">${toPersianDigits(sCount)} مطالعه</div>` : ''}
-            ${rPending > 0 ? `<div class="text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded px-1 truncate">${toPersianDigits(rPending)} مرور</div>` : ''}
+            ${sCount > 0 ? `<div class="text-[10px] font-bold bg-teal-500/15 text-teal-700 dark:text-teal-300 rounded px-1 truncate">${toPersianDigits(sCount)}<span class="cal-kind"> مطالعه</span></div>` : ''}
+            ${rPending > 0 ? `<div class="text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded px-1 truncate">${toPersianDigits(rPending)}<span class="cal-kind"> مرور</span></div>` : ''}
           </div>
-        </div>`);
+        </button>`);
     });
     document.getElementById('jalaliMonthGrid').innerHTML = cells.join('');
 
     // پنل روز انتخابی در تقویم
     const selDay = calendar.days[calendar.dateIndexMap[state.selectedCalDateKey]] || mObj.days[0];
+    quickDatePair.setDate(selDay.dateKey);
     document.getElementById('calDayPanelTitle').textContent = selDay.prettyLabel;
     const dayS = stMap[selDay.dateKey] || [];
     const dayR = rvMap[selDay.dateKey] || [];
@@ -1519,8 +1738,8 @@
       document.getElementById('calDayPanelBody').innerHTML = `<p class="text-slate-400 py-4 text-center">برنامه‌ای در این روز ثبت نشده است.</p>`;
     } else {
       document.getElementById('calDayPanelBody').innerHTML =
-        dayS.map(s => `<div class="app-subtle rounded-xl p-2 font-bold">📚 ${escapeHtml(s.book_title)} — ${escapeHtml(s.chapter_title)}</div>`).join('') +
-        dayR.map(({ row, rv }) => `<div class="app-subtle rounded-xl p-2 font-bold text-amber-600 dark:text-amber-400">🔄 ${escapeHtml(rv.label)}: ${escapeHtml(row.chapter_title)}</div>`).join('');
+        dayS.map(s => `<div class="app-subtle rounded-xl p-2 font-bold">${s.status === "تکمیل‌شده" ? "✓" : "📚"} ${escapeHtml(s.book_title)} — ${escapeHtml(s.chapter_title)}</div>`).join('') +
+        dayR.map(({ row, rv }) => `<div class="app-subtle rounded-xl p-2 font-bold text-amber-600 dark:text-amber-400">${rv.done ? "✓ مرور شد" : "🔄 " + escapeHtml(rv.label)} · ${escapeHtml(row.book_title)} — ${escapeHtml(row.chapter_title)}</div>`).join('');
     }
 
     // نمودار پوشش کتاب‌ها
@@ -1616,7 +1835,9 @@
     state.customRevRowId = rowId;
     document.getElementById('customRevTitle').textContent = `${row.book_title} — ${row.chapter_title}`;
     document.getElementById('customRevStudyDate').textContent = formatShortJalali(row.study_date);
-    revDirectDatePair.setDate(row.study_date || state.focusDateKey);
+    const used = new Set(state.rows.filter(r => r.chapter_key === row.chapter_key).flatMap(getRowReviews).map(rv => rv.date));
+    const next = calendar.days.find(d => d.dateKey > row.study_date && !used.has(d.dateKey));
+    revDirectDatePair.setDate(next?.dateKey || calendar.endDateKey);
     renderCustomRevModalList();
     document.getElementById('customRevModal').classList.remove('hidden');
   }
@@ -1638,7 +1859,7 @@
         <div class="app-subtle rounded-xl p-2.5 flex items-center justify-between gap-2">
           <label class="flex items-center gap-2 cursor-pointer font-bold">
             <input type="checkbox" data-modal-rev-toggle="${idx}" ${rv.done ? 'checked' : ''} class="rounded text-teal-600" />
-            <span class="${rv.done ? 'line-through opacity-60' : ''}">${escapeHtml(rv.label)} — <strong>${formatShortJalali(rv.date)}</strong> (${toPersianDigits(rv.date)})</span>
+            <span class="${rv.done ? 'line-through opacity-60' : ''}">${escapeHtml(rv.label)}${rv.original_date ? ' (موعد اولیه ' + escapeHtml(formatShortJalali(rv.original_date)) + ')' : ''} — <strong>${formatShortJalali(rv.date)}</strong> (${toPersianDigits(rv.date)})</span>
           </label>
           <button type="button" data-modal-rev-del="${idx}" class="text-rose-500 hover:bg-rose-500/15 w-7 h-7 rounded-lg flex items-center justify-center">
             <i class="fa-regular fa-trash-can"></i>
@@ -1651,16 +1872,95 @@
   // =========================================================================
   // سوییچ تب‌ها و رندر کلی
   // =========================================================================
+  const engine = StudyEngine.create(curriculum, calendar, getRowReviews);
+  let lastPlan = null;
+  const canUndo = () => lastPlan !== null && lastPlan.after === JSON.stringify(state.rows);
+
+  function goDay(date) {
+    state.focusDateKey = state.selectedCalDateKey = date;
+    state.calendarMonthKey = date.slice(0, 7);
+    quickDatePair.setDate(date);
+    switchView('today');
+  }
+
+  function goBook(bookId) {
+    if (state.rows.some(r => r.book_id === bookId)) {
+      state.filters = { search: '', book: bookId, status: 'all' };
+      state.collapsedBooks.delete(bookId);
+      document.getElementById('planFilterBook').value = bookId;
+      document.getElementById('planFilterStatus').value = 'all';
+      document.getElementById('planSearchInput').value = '';
+      switchView('planner');
+    } else {
+      state.bankFilters = { search: '', book: bookId };
+      document.getElementById('bankSearchInput').value = '';
+      switchView('bank');
+    }
+  }
+
+  async function savePlan(plan, settings) {
+    const before = !useTables && plan ? JSON.stringify(state.rows) : null;
+    if (plan?.mode === 'study') {
+      const additions = [];
+      for (const { chapter, date, reviews } of plan.items) {
+        const { payload } = buildStudyRow(chapter, date, reviews);
+        additions.push(useTables ? await createRowApi(payload) : localRow(payload));
+      }
+      state.rows = state.rows.concat(additions);
+    } else if (plan?.mode === 'recover') {
+      // Group first. Sorting after each move would invalidate the remaining review indices.
+      const changed = new Map();
+      for (const { row, idx, date, original } of plan.items) {
+        if (!changed.has(row)) changed.set(row, getRowReviews(row));
+        const rv = changed.get(row)[idx];
+        rv.original_date = original;
+        rv.date = date;
+        rv.label = 'مرور جبرانی';
+      }
+      for (const [row, reviews] of changed) {
+        const patch = syncRowReviewsFields(row, reviews);
+        if (useTables) await patchRowApi(row.id, patch);
+      }
+    }
+    Object.assign(state.settings, settings);
+    if (before) lastPlan = { before, after: JSON.stringify(state.rows) };
+    await saveSettingsApi();
+    if (plan && state.activeView !== 'dashboard') goDay(plan.items[0].date);
+    else renderAll();
+  }
+
+  function undoPlan() {
+    if (!canUndo()) return showToast('پس از ویرایش برنامه امکان لغو چینش وجود ندارد.', 'info');
+    state.rows = JSON.parse(lastPlan.before);
+    lastPlan = null;
+    saveLocalBackup();
+    renderAll();
+    showToast('چینش لغو شد. تنظیمات زمان‌بندی حفظ شد.');
+  }
+
+  const progress = createProgressUI({
+    engine, curriculum, calendar, state, setupPair: setupMonthDayPair,
+    fa: toPersianDigits, esc: escapeHtml, getIntervals: getDefaultIntervalsArray,
+    savePlan, undoPlan, canUndo, goDay, goBook, showToast, switchView
+  });
+
   function switchView(view) {
+    if (state.activeView === 'dashboard' && view !== 'dashboard') progress.destroyChart();
+    document.getElementById('quickBar').classList.toggle('hidden', view === 'dashboard');
+    if (view !== state.activeView) window.scrollTo({ top: 0, behavior: 'instant' });
     state.activeView = view;
-    document.querySelectorAll('.main-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    document.querySelectorAll('.main-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.view === view);
+      b.setAttribute('aria-pressed', b.dataset.view === view);
+    });
     document.querySelectorAll('.app-view').forEach(s => s.classList.toggle('hidden', s.id !== `view-${view}`));
     renderAll();
   }
 
   function renderAll() {
     renderTopCounters();
-    if (state.activeView === 'today') renderTodayView();
+    if (state.activeView === 'dashboard') progress.render();
+    else if (state.activeView === 'today') renderTodayView();
     else if (state.activeView === 'planner') renderPlannerView();
     else if (state.activeView === 'bank') renderBankView();
     else if (state.activeView === 'calendar') renderCalendarAndStatsView();
@@ -1682,9 +1982,7 @@
       document.getElementById('focusDaySelect'),
       state.focusDateKey,
       newDate => {
-        state.focusDateKey = newDate;
-        quickDatePair.setDate(newDate);
-        renderAll();
+        goDay(newDate);
       }
     );
 
@@ -1725,11 +2023,12 @@
       applyTheme(state.settings.theme);
       saveSettingsApi();
       if (state.activeView === 'calendar') renderCalendarAndStatsView();
+      if (state.activeView === 'dashboard') progress.render();
     });
 
     // تب‌های اصلی
     document.querySelectorAll('.main-tab').forEach(b => {
-      b.addEventListener('click', () => switchView(b.dataset.view));
+      b.addEventListener('click', () => b.dataset.view === 'today' ? goDay(engine.today()) : switchView(b.dataset.view));
     });
 
     // جستجوی زنده سرفصل‌ها (Omnibox)
@@ -1739,13 +2038,13 @@
     omniInput.addEventListener('focus', () => renderOmniDropdown(omniInput.value));
     omniInput.addEventListener('input', () => {
       clearBtn.classList.toggle('hidden', !omniInput.value);
-      renderOmniDropdown(omniInput.value);
+      renderOmniDropdown(omniInput.value, true);
     });
     clearBtn.addEventListener('click', () => {
       omniInput.value = '';
       clearBtn.classList.add('hidden');
       omniInput.focus();
-      renderOmniDropdown('');
+      renderOmniDropdown('', true);
     });
 
     document.getElementById('omniResultsDropdown').addEventListener('click', e => {
@@ -1782,41 +2081,14 @@
     document.getElementById('btnFocusPrevDay').addEventListener('click', () => {
       const idx = calendar.dateIndexMap[state.focusDateKey] || 0;
       if (idx > 0) {
-        state.focusDateKey = calendar.days[idx - 1].dateKey;
-        quickDatePair.setDate(state.focusDateKey);
-        renderAll();
+        goDay(calendar.days[idx - 1].dateKey);
       }
     });
     document.getElementById('btnFocusNextDay').addEventListener('click', () => {
       const idx = calendar.dateIndexMap[state.focusDateKey] || 0;
       if (idx < calendar.days.length - 1) {
-        state.focusDateKey = calendar.days[idx + 1].dateKey;
-        quickDatePair.setDate(state.focusDateKey);
-        renderAll();
+        goDay(calendar.days[idx + 1].dateKey);
       }
-    });
-
-    // آوردن همه مرورهای عقب‌افتاده به امروز
-    document.getElementById('btnBringOverdueToToday').addEventListener('click', async () => {
-      let count = 0;
-      for (const r of state.rows) {
-        const revs = getRowReviews(r);
-        let changed = false;
-        revs.forEach(rv => {
-          if (!rv.done && rv.date && rv.date < state.focusDateKey) {
-            rv.date = state.focusDateKey;
-            changed = true;
-            count++;
-          }
-        });
-        if (changed) {
-          const patch = syncRowReviewsFields(r, revs);
-          patchRowApi(r.id, patch);
-        }
-      }
-      saveLocalBackup();
-      renderAll();
-      showToast(`${toPersianDigits(count)} مرور عقب‌افتاده به امروز منتقل شد!`);
     });
 
     // اکشن‌های عمومی کارت‌ها
@@ -1922,9 +2194,20 @@
       if (!row) return;
       if (t.dataset.action === 'edit-num') {
         const f = t.dataset.field;
-        row[f] = Number(t.value) || 0;
+        const value = Number(t.value);
+        if (t.validity.badInput || (f !== 'test_accuracy' && !Number.isSafeInteger(value))) {
+          t.value = f === 'test_accuracy' && row.accuracy_recorded === false ? '' : row[f] || 0;
+          return showToast('عدد واردشده معتبر نیست. زمان و تعداد تست باید عدد صحیح باشند.', 'error');
+        }
+        if (!Number.isFinite(value) || value < 0 || (f === 'test_accuracy' && value > 100)) {
+          t.value = f === 'test_accuracy' && row.accuracy_recorded === false ? '' : row[f] || 0;
+          return showToast(f === 'test_accuracy' ? 'درصد باید بین صفر و صد باشد.' : 'مقدار منفی مجاز نیست.', 'error');
+        }
+        row[f] = value;
+        const patch = { [f]: value };
+        if (f === 'test_accuracy') patch.accuracy_recorded = row.accuracy_recorded = t.value !== '';
         saveLocalBackup();
-        await patchRowApi(row.id, { [f]: row[f] });
+        await patchRowApi(row.id, patch);
       } else if (t.dataset.action === 'edit-text') {
         const f = t.dataset.field;
         row[f] = t.value;
@@ -1969,7 +2252,7 @@
           return formatSubchaptersForCopy(ch, state.settings.copy_format, parseCompletedSubs(r.completed_subs));
         })
         .join('\n\n──────────────\n\n');
-      await copyText(txt);
+      if (!await copyText(txt)) return;
       showToast(`زیرفصل‌های ${toPersianDigits(list.length)} فصل کپی شد!`);
     });
 
@@ -2022,12 +2305,11 @@
       const cell = e.target.closest('[data-cal-pick]');
       if (!cell) return;
       state.selectedCalDateKey = cell.dataset.calPick;
+      quickDatePair.setDate(state.selectedCalDateKey);
       renderCalendarAndStatsView();
     });
     document.getElementById('btnGoToThisDayInToday').addEventListener('click', () => {
-      state.focusDateKey = state.selectedCalDateKey;
-      quickDatePair.setDate(state.focusDateKey);
-      switchView('today');
+      goDay(state.selectedCalDateKey);
     });
 
     // رویدادهای مدال زیرفصل‌ها
@@ -2045,7 +2327,7 @@
       const done = new Set(row ? parseCompletedSubs(row.completed_subs) : []);
       const rem = ch.subchapters.filter(s => !done.has(s.number));
       if (!rem.length) return showToast('همه زیرفصل‌ها خوانده شده‌اند!');
-      await copyText(`📚 ${ch.bookTitle} — ${ch.fullLabel}\n` + rem.map(s => `☐ ${s.formatted}`).join('\n'));
+      if (!await copyText(`📚 ${ch.bookTitle} — ${ch.fullLabel}\n` + rem.map(s => `☐ ${s.formatted}`).join('\n'))) return;
       showToast(`${toPersianDigits(rem.length)} زیرفصل خوانده‌نشده کپی شد!`);
     });
     document.getElementById('btnModalToggleAllSubs').addEventListener('click', async () => {
@@ -2055,9 +2337,9 @@
       if (!ch || !row) return;
       const cur = parseCompletedSubs(row.completed_subs);
       const all = ch.subchapters.map(s => s.number);
-      const next = cur.length === all.length ? [] : all;
-      row.completed_subs = JSON.stringify(next);
-      if (next.length === all.length) row.status = 'تکمیل‌شده';
+      const full = all.every(n => cur.includes(n));
+      row.completed_subs = JSON.stringify(full ? [] : all);
+      updateChapterProgress(row, full);
       saveLocalBackup();
       renderSubModalItems();
       renderAll();
@@ -2069,12 +2351,12 @@
       const row = state.rows.find(r => r.id === state.modalSubContext.rowId);
       if (!row) return;
       const set = new Set(parseCompletedSubs(row.completed_subs));
+      const ch = curriculum.chapterMap[row.chapter_key];
+      const wasComplete = ch?.subchapters.every(s => set.has(s.number));
       if (cb.checked) set.add(cb.dataset.subCheck);
       else set.delete(cb.dataset.subCheck);
       row.completed_subs = JSON.stringify(Array.from(set));
-      const ch = curriculum.chapterMap[row.chapter_key];
-      if (ch && set.size === ch.subchapters.length) row.status = 'تکمیل‌شده';
-      else if (set.size > 0 && row.status === 'برنامه‌ریزی‌شده') row.status = 'در حال مطالعه';
+      updateChapterProgress(row, wasComplete);
       saveLocalBackup();
       renderSubModalItems();
       renderAll();
@@ -2084,7 +2366,7 @@
       const c = e.target.closest('[data-copy-sub-line]');
       if (c) {
         e.preventDefault();
-        await copyText(c.dataset.copySubLine);
+        if (!await copyText(c.dataset.copySubLine)) return;
         showToast('زیرفصل کپی شد.');
       }
     });
@@ -2100,8 +2382,8 @@
       });
     });
     document.getElementById('btnAddCustomOffset').addEventListener('click', async () => {
-      const n = parseInt(toEnglishDigits(document.getElementById('inpCustomOffsetDays').value), 10);
-      if (!n || n < 1) return showToast('تعداد روز را وارد کنید.', 'error');
+      const n = Number(toEnglishDigits(document.getElementById('inpCustomOffsetDays').value));
+      if (!Number.isInteger(n) || n < 1) return showToast('تعداد روز را وارد کنید.', 'error');
       await quickAddReviewOffsetToRow(state.customRevRowId, n);
       document.getElementById('inpCustomOffsetDays').value = '';
       renderCustomRevModalList();
@@ -2110,6 +2392,7 @@
       const row = state.rows.find(r => r.id === state.customRevRowId);
       if (!row) return;
       const dKey = revDirectDatePair.getDate();
+      if (!reviewAllowed(row, dKey)) return;
       const revs = getRowReviews(row);
       revs.push({ id: `rev_${Date.now()}`, label: `مرور ${toPersianDigits(revs.length + 1)}`, date: dKey, done: false });
       const patch = syncRowReviewsFields(row, revs);
@@ -2141,14 +2424,16 @@
 
     // رویدادهای مدال تنظیمات و ابزار یکپارچه + اتصال فایل‌های HTML و Agent
     const syncSettingsInputs = () => {
+      document.getElementById('copyFormatSelect').value = state.settings.copy_format;
       document.getElementById('inpGlobalIntervals').value = getDefaultIntervalsArray().join(', ');
       document.getElementById('inpResourceBaseUrl').value = state.settings.resource_base_url || window.CHAPTER_HTML_MANIFEST?.baseUrl || '';
       document.getElementById('inpResourceUrlTemplate').value = state.settings.resource_url_template || window.CHAPTER_HTML_MANIFEST?.urlTemplate || '';
       document.getElementById('selResourceOpenMode').value = state.settings.resource_open_mode || window.CHAPTER_HTML_MANIFEST?.openMode || 'new_tab';
-      document.getElementById('linkedChaptersCountBadge').textContent = `${toPersianDigits(countLinkedResourcesTotal())} لینک فعال`;
+      document.getElementById('linkedChaptersCountBadge').textContent = `${toPersianDigits(countLinkedResourcesTotal())} نشانی ثبت‌شده`;
     };
 
     const openSettings = () => {
+      batchStartDatePair.setDate(quickDatePair.getDate());
       syncSettingsInputs();
       document.getElementById('settingsModal').classList.remove('hidden');
     };
@@ -2162,7 +2447,7 @@
 
     // کپی دستور آماده برای Agent سیستم شخصی
     document.getElementById('btnCopyAgentPrompt').addEventListener('click', async () => {
-      await copyText(buildAgentPromptText());
+      if (!await copyText(buildAgentPromptText())) return;
       showToast('دستور کامل راهنمای Agent کپی شد! برای ایجنت سیستم خود بفرستید.');
     });
 
@@ -2207,14 +2492,16 @@
       if (!file) return;
       try {
         const parsed = JSON.parse(await file.text());
-        const chMap = parsed.chapters && typeof parsed.chapters === 'object' ? parsed.chapters : parsed;
-        let importedChapters = 0;
-        Object.keys(chMap).forEach(k => {
-          if (k in curriculum.chapterMap && typeof chMap[k] === 'object') {
-            state.manifestOverrides[k] = { ...(state.manifestOverrides[k] || {}), ...chMap[k] };
-            importedChapters++;
-          }
-        });
+        const chMap = parsed.chapters ?? parsed;
+        const links = mergeResourceLinks(chMap);
+        const importedChapters = Object.keys(chMap).filter(k => Object.hasOwn(curriculum.chapterMap, k)).length;
+        if ((!importedChapters && !parsed.urlTemplate) ||
+            (parsed.baseUrl && !isResourceUrl(parsed.baseUrl)) ||
+            (parsed.urlTemplate && typeof parsed.urlTemplate !== 'string') ||
+            (parsed.openMode && !['modal', 'new_tab'].includes(parsed.openMode))) {
+          throw new Error('Invalid manifest');
+        }
+        state.manifestOverrides = links;
         if (parsed.baseUrl) state.settings.resource_base_url = parsed.baseUrl;
         if (parsed.urlTemplate) state.settings.resource_url_template = parsed.urlTemplate;
         if (parsed.openMode) state.settings.resource_open_mode = parsed.openMode;
@@ -2241,6 +2528,7 @@
         const v = inp.value.trim();
         if (v) linksObj[inp.dataset.chLinkInput] = v;
       });
+      if (!Object.values(linksObj).every(isResourceUrl)) return showToast('نشانی فایل معتبر نیست.', 'error');
       state.manifestOverrides[chapterKey] = linksObj;
       const row = rowId ? state.rows.find(r => r.id === rowId) : state.rows.find(r => r.chapter_key === chapterKey);
       if (row) {
@@ -2275,7 +2563,11 @@
     });
 
     document.getElementById('btnSaveGlobalIntervals').addEventListener('click', async () => {
-      const arr = parseIntervalsString(document.getElementById('inpGlobalIntervals').value);
+      const input = document.getElementById('inpGlobalIntervals');
+      let arr;
+      try { arr = parseIntervalsString(input.value); }
+      catch (_) { return showToast('فاصله‌ها باید عدد صحیح بین ۱ و ۶۰۰ باشند. برای مرور دستی کادر را خالی بگذارید.', 'error'); }
+      input.value = arr.join(', ');
       state.settings.default_intervals_json = JSON.stringify(arr);
       await saveSettingsApi();
       renderTopCounters();
@@ -2294,61 +2586,54 @@
       const book = curriculum.books.find(b => b.id === document.getElementById('batchBookSelect').value);
       if (!book) return;
       const startKey = batchStartDatePair.getDate();
-      const step = Math.max(1, parseInt(document.getElementById('batchStepDays').value, 10) || 1);
+      const step = Number(document.getElementById('batchStepDays').value);
+      if (!Number.isInteger(step) || step < 1 || step > 30) {
+        return showToast('فاصلهٔ فصل‌ها باید عددی صحیح بین ۱ تا ۳۰ روز باشد.', 'error');
+      }
       const skipFri = document.getElementById('batchSkipFridays').checked;
 
       const existing = new Set(state.rows.map(r => r.chapter_key));
       const todoChapters = book.chapters.filter(c => !existing.has(c.key));
       if (!todoChapters.length) return showToast('همه فصل‌های این کتاب قبلاً در برنامه هستند!');
 
-      btn.disabled = true;
-      btn.textContent = 'در حال افزودن...';
-      let cursor = calendar.dateIndexMap[startKey] || 0;
+      // اول همهٔ تاریخ‌ها را می‌سنجیم تا برنامه‌ای ناقص یا فشرده در روز آخر ثبت نشود.
+      const schedule = [];
+      let cursor = calendar.dateIndexMap[startKey];
       const intervals = getDefaultIntervalsArray();
-
+      let skipped = 0;
       for (const ch of todoChapters) {
-        if (skipFri) {
-          while (cursor < calendar.days.length - 1 && calendar.days[cursor].isFriday) cursor++;
+        if (skipFri && calendar.days[cursor]?.isFriday) cursor++;
+        const day = calendar.days[cursor];
+        if (!day) {
+          return showToast('تا پایان تقویم برای همهٔ فصل‌ها جا نیست. تاریخ شروع یا فاصله را تغییر دهید.', 'error');
         }
-        const dKey = calendar.days[Math.min(calendar.days.length - 1, cursor)].dateKey;
-        const revs = intervals.map((off, i) => ({
-          id: `rev_${Date.now()}_${i}`,
-          label: `+${toPersianDigits(off)}ر`,
-          date: addDaysToJalaliKey(dKey, off),
-          done: false
-        }));
-        const payload = {
-          chapter_key: ch.key,
-          book_id: ch.bookId,
-          book_title: ch.bookTitle,
-          chapter_title: ch.fullLabel,
-          subchapter_count: ch.subchapters.length,
-          study_date: dKey,
-          status: 'برنامه‌ریزی‌شده',
-          priority: 'خیلی بالا (پرتکرار)',
-          study_minutes: 0,
-          test_count: 0,
-          test_accuracy: 0,
-          completed_subs: '[]',
-          notes: ''
-        };
-        syncRowReviewsFields(payload, revs);
-        const created = await createRowApi(payload);
-        state.rows.push(created);
+        const item = buildStudyRow(ch, day.dateKey, intervals);
+        schedule.push(item.payload);
+        skipped += item.skipped;
         cursor += step;
       }
 
-      btn.disabled = false;
-      btn.textContent = 'چیدن خودکار کتاب';
+      btn.disabled = true;
+      const title = btn.textContent;
+      btn.textContent = 'در حال افزودن...';
+      try {
+        for (const payload of schedule) state.rows.push(await createRowApi(payload));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = title;
+      }
       saveLocalBackup();
       document.getElementById('settingsModal').classList.add('hidden');
       switchView('planner');
       showToast(`${toPersianDigits(todoChapters.length)} فصل از «${book.title}» وارد برنامه شد!`);
+      reportSkippedReviews(skipped);
     });
 
     // پشتیبان‌گیری و بازیابی
+    document.getElementById('btnBackupConflict').addEventListener('click', () => document.getElementById('btnExportBackup').click());
     document.getElementById('btnExportBackup').addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify({ settings: state.settings, rows: state.rows }, null, 2)], {
+      const backup = { settings: state.settings, rows: state.rows, manifestOverrides: state.manifestOverrides };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
         type: 'application/json'
       });
       const url = URL.createObjectURL(blob);
@@ -2364,24 +2649,19 @@
       const file = e.target.files?.[0];
       if (!file) return;
       try {
-        const parsed = JSON.parse(await file.text());
-        const incoming = Array.isArray(parsed.rows) ? parsed.rows : [];
-        const ids = new Set(state.rows.map(r => r.id));
-        let added = 0;
-        for (const r of incoming) {
-          if (r.id && ids.has(r.id)) continue;
-          const clean = { ...r };
-          delete clean.id;
-          delete clean.gs_project_id;
-          delete clean.gs_table_name;
-          delete clean.created_at;
-          delete clean.updated_at;
-          state.rows.push(await createRowApi(clean));
-          added++;
+        const { rows, settings, links } = prepareBackup(JSON.parse(await file.text()));
+        if (useTables) {
+          for (const row of rows) state.rows.push(await createRowApi(row));
+        } else {
+          state.rows = state.rows.concat(rows);
         }
-        saveLocalBackup();
+        state.settings = settings;
+        state.manifestOverrides = links;
+        await saveSettingsApi();
+        applyTheme(state.settings.theme);
+        syncSettingsInputs();
         renderAll();
-        showToast(`${toPersianDigits(added)} فصل از بکاپ اضافه شد.`);
+        showToast(`پشتیبان بازیابی شد. ${toPersianDigits(rows.length)} فصل جدید اضافه شد.`);
       } catch (_) {
         showToast('فایل نامعتبر بود.', 'error');
       }
@@ -2389,41 +2669,50 @@
     });
 
     // تایمر ساده پومودورو در هدر
+    const timer = state.pomodoro;
     const updateClock = () => {
-      const m = String(Math.floor(state.pomodoro.remainingSeconds / 60)).padStart(2, '0');
-      const s = String(state.pomodoro.remainingSeconds % 60).padStart(2, '0');
+      const seconds = Math.ceil(timer.remainingMs / 1000);
+      const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+      const s = String(seconds % 60).padStart(2, '0');
       document.getElementById('pomoDisplay').textContent = `${m}:${s}`;
-      document.getElementById('pomoPlayIcon').className = state.pomodoro.running
+      document.getElementById('pomoPlayIcon').className = timer.running
         ? 'fa-solid fa-pause text-[9px]'
         : 'fa-solid fa-play text-[9px]';
     };
+
+    const stopClock = () => {
+      clearInterval(timer.timerId);
+      timer.running = false;
+    };
+
+    // در زبانهٔ پس‌زمینه، فاصلهٔ واقعی اجرای رویدادها ممکن است بیشتر از یک ثانیه شود.
+    const tick = () => {
+      if (!timer.running) return;
+      timer.remainingMs = Math.max(0, timer.deadline - Date.now());
+      if (timer.remainingMs === 0) {
+        stopClock();
+        timer.remainingMs = timer.totalSeconds * 1000;
+        showToast(`${toPersianDigits(timer.totalSeconds / 60)} دقیقه مطالعه متمرکز تمام شد! خسته نباشید.`);
+      }
+      updateClock();
+    };
+    document.addEventListener('visibilitychange', tick);
     document.getElementById('btnPomoStartPause').addEventListener('click', () => {
-      if (state.pomodoro.running) {
-        clearInterval(state.pomodoro.timerId);
-        state.pomodoro.running = false;
+      if (timer.running) {
+        tick();
+        stopClock();
       } else {
-        state.pomodoro.running = true;
-        state.pomodoro.timerId = setInterval(() => {
-          if (state.pomodoro.remainingSeconds > 0) {
-            state.pomodoro.remainingSeconds--;
-            updateClock();
-          } else {
-            clearInterval(state.pomodoro.timerId);
-            state.pomodoro.running = false;
-            state.pomodoro.remainingSeconds = state.pomodoro.totalSeconds;
-            updateClock();
-            showToast('۵۰ دقیقه مطالعه متمرکز تمام شد! خسته نباشید.');
-          }
-        }, 1000);
+        timer.running = true;
+        timer.deadline = Date.now() + timer.remainingMs;
+        timer.timerId = setInterval(tick, 1000);
       }
       updateClock();
     });
     document.getElementById('pomoDisplay').addEventListener('click', () => {
-      clearInterval(state.pomodoro.timerId);
-      state.pomodoro.running = false;
-      const nextMins = state.pomodoro.totalSeconds === 50 * 60 ? 25 : state.pomodoro.totalSeconds === 25 * 60 ? 90 : 50;
-      state.pomodoro.totalSeconds = nextMins * 60;
-      state.pomodoro.remainingSeconds = nextMins * 60;
+      stopClock();
+      const nextMins = timer.totalSeconds === 50 * 60 ? 25 : timer.totalSeconds === 25 * 60 ? 90 : 50;
+      timer.totalSeconds = nextMins * 60;
+      timer.remainingMs = timer.totalSeconds * 1000;
       updateClock();
       showToast(`تایمر روی ${toPersianDigits(nextMins)} دقیقه تنظیم شد.`);
     });
@@ -2445,8 +2734,41 @@
     await loadData();
     initUI();
     bindEvents();
-    const initialTab = new URLSearchParams(window.location.search).get('tab') || window.location.hash.replace('#', '');
-    if (['today', 'planner', 'bank', 'calendar'].includes(initialTab)) {
+    progress.bind();
+    // Refresh on resume and at local midnight without moving a manually selected day.
+    function refreshDate() {
+      const current = calendar.localDateKey();
+      if (current === calendar.realTodayJalali) return;
+      const prior = engine.today();
+      calendar.realTodayJalali = current;
+      const next = engine.today();
+      if (prior === next) return;
+      if (state.focusDateKey === prior) state.focusDateKey = next;
+      if (quickDatePair.getDate() === prior) quickDatePair.setDate(next);
+      if (batchStartDatePair.getDate() === prior) batchStartDatePair.setDate(next);
+      if (state.selectedCalDateKey === prior) {
+        state.selectedCalDateKey = next;
+        state.calendarMonthKey = next.slice(0, 7);
+      }
+      if (document.getElementById('smartDialog').open) {
+        document.getElementById('smartDialog').close();
+        showToast('روز عوض شد. پیش‌نمایش برنامه را دوباره بررسی کنید.', 'info');
+      }
+      if (state.activeView === 'planner' && document.activeElement.matches('article input')) {
+        renderTopCounters();
+        document.activeElement.addEventListener('blur', () => setTimeout(renderAll, 0), { once: true });
+      } else renderAll();
+    }
+    const watchDay = () => {
+      const now = new Date();
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      setTimeout(() => { refreshDate(); watchDay(); }, midnight - now + 50);
+    };
+    watchDay();
+    window.addEventListener('focus', refreshDate);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDate(); });
+    const initialTab = new URLSearchParams(window.location.search).get('tab') || window.location.hash.replace(/^#(?:view-)?/, '');
+    if (['dashboard', 'today', 'planner', 'bank', 'calendar'].includes(initialTab)) {
       switchView(initialTab);
     } else {
       switchView(state.activeView);

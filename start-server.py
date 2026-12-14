@@ -25,6 +25,7 @@
 
 import hashlib
 import http.server
+import io
 import json
 import os
 import re
@@ -35,10 +36,12 @@ import time
 import urllib.parse
 import webbrowser
 from datetime import datetime, timezone
+from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = 8080
 APP_DIR_NAME = "برنامه"
+PLANNER_PAGE = APP_DIR_NAME + "/index.html"
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.abspath(
@@ -119,22 +122,25 @@ def load_bucket(rel_path):
     if not isinstance(obj, dict):
         return None
     values = obj.get("values")
+    if not isinstance(obj.get("revision", ""), str):
+        return None
     if not isinstance(values, dict):
         return None
     clean = {}
     for k, v in values.items():
         if isinstance(k, str) and isinstance(v, str):
             clean[k] = v
-    return {"page": rel_path, "values": clean}
+    return {"page": rel_path, "values": clean, "revision": obj.get("revision", "")}
 
 
-def save_bucket(rel_path, values):
+def save_bucket(rel_path, values, revision=""):
     path = bucket_path(rel_path)
     backup_once(path)
     atomic_write_json(
         path,
         {
             "page": rel_path,
+            "revision": revision,
             "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "values": values,
         },
@@ -142,7 +148,7 @@ def save_bucket(rel_path, values):
 
 
 def safe_rel_path(page):
-    """فقط مسیرهای HTML داخل mindmap / آزمون / برنامه را می‌پذیرد."""
+    """فقط مسیر فایل موجود در یکی از پوشه‌های محتوای برنامه پذیرفته می‌شود."""
     if not isinstance(page, str) or not page:
         return None
     page = page.replace("\\", "/").lstrip("/")
@@ -151,12 +157,7 @@ def safe_rel_path(page):
         return None
     if not norm.lower().endswith(".html"):
         return None
-    allowed = (
-        norm.startswith("mindmap/")
-        or norm.startswith("آزمون/")
-        or norm.startswith(APP_DIR_NAME + "/")
-    )
-    if not allowed:
+    if not is_injectable(norm):
         return None
     abs_path = os.path.abspath(os.path.join(ROOT, norm))
     root_abs = os.path.abspath(ROOT)
@@ -180,6 +181,14 @@ BRIDGE_JS = r"""
   var LS;
   try { LS = window.localStorage; } catch (e) { return; }
   if (!LS) return;
+  window.__DISK_STORAGE_ACTIVE__ = true;
+
+  function reportStatus(status) {
+    if (window.__DISK_STORAGE_STATUS__ === status) return;
+    window.__DISK_STORAGE_STATUS__ = status;
+    window.dispatchEvent(new Event('planner-storage-status'));
+  }
+
 
   var P = Storage.prototype;
   var nGet = P.getItem, nSet = P.setItem, nDel = P.removeItem, nClear = P.clear;
@@ -188,6 +197,12 @@ BRIDGE_JS = r"""
   var captured = Object.create(null);
   var inflight = null;
   var timer = null;
+  // A tab may retry its own failed/in-flight batch. Another tab must reopen
+  // the latest revision before it can replace the planner's full snapshot.
+  var revision = CFG.revision;
+  var writer = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+  var sequence = 0;
+  var conflict = false;
 
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function safeString(v) { return String(v); }
@@ -215,9 +230,11 @@ BRIDGE_JS = r"""
   }
 
   function queue(key, value) {
+    if (conflict) return;
     pending[key] = value;
+    if (window.__DISK_STORAGE_STATUS__ !== 'retry') reportStatus('pending');
     /* مقادیر بزرگ (مثل تصاویر مایندمپ) فوراً فرستاده می‌شوند */
-    if (typeof value === 'string' && value.length > 200000) {
+    if (!CFG.planner && typeof value === 'string' && value.length > 200000) {
       if (timer) { clearTimeout(timer); timer = null; }
       flush(false);
       return;
@@ -233,6 +250,7 @@ BRIDGE_JS = r"""
   }
 
   function flush(sync) {
+    if (conflict) return;
     if (timer) { clearTimeout(timer); timer = null; }
 
     if (inflight) {
@@ -247,7 +265,12 @@ BRIDGE_JS = r"""
     if (!changes.length) return;
     pending = Object.create(null);
 
-    var text = JSON.stringify({ page: CFG.page, changes: changes });
+    var payload = { page: CFG.page, changes: changes };
+    if (CFG.planner) {
+      payload.base = revision;
+      payload.revision = writer + ':' + (++sequence);
+    }
+    var text = JSON.stringify(payload);
     var blob = null;
     try { blob = new Blob([text], { type: 'application/json' }); } catch (e) {}
 
@@ -271,17 +294,30 @@ BRIDGE_JS = r"""
     inflight = Object.create(null);
     for (var i = 0; i < changes.length; i++) inflight[changes[i].key] = changes[i].value;
 
+    var batch = inflight;
     fetch('/__storage/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: text
     }).then(function (r) {
+      if (inflight !== batch) return;
+      if (CFG.planner && r.status === 409) {
+        conflict = true;
+        inflight = null;
+        pending = Object.create(null);
+        reportStatus('conflict');
+        return;
+      }
       if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (CFG.planner) revision = payload.revision;
       inflight = null;
-      schedule();
+      if (Object.keys(pending).length) schedule();
+      else reportStatus('saved');
     }).catch(function () {
-      if (inflight) mergeBack(changes);
+      if (inflight !== batch) return;
+      mergeBack(changes);
       inflight = null;
+      reportStatus('retry');
       if (timer) { clearTimeout(timer); timer = null; }
       timer = setTimeout(function () { timer = null; flush(false); }, 2000);
     });
@@ -292,6 +328,7 @@ BRIDGE_JS = r"""
     if (this !== LS) return nGet.call(this, key);
     key = safeString(key);
     if (has(mem, key)) return mem[key];
+    if (CFG.planner && CFG.bucketExists && key.indexOf('residency_') === 0) return null;
     var value = nGet.call(this, key);
     /* اگر هنوز فایلی روی دیسک نبود، داده‌های قبلی مرورگر را یک‌بار بردار */
     if (value !== null && !CFG.bucketExists && !captured[key]) {
@@ -320,6 +357,12 @@ BRIDGE_JS = r"""
 
   P.clear = function () {
     if (this !== LS) return nClear.call(this);
+    if (CFG.planner) {
+      // Only remove this page's keys. Use the same revision check as any edit.
+      var keys = Object.keys(mem).concat(Object.keys(CFG.values));
+      for (var i = 0; i < keys.length; i++) LS.removeItem(keys[i]);
+      return;
+    }
     for (var k in mem) { if (has(mem, k)) delete mem[k]; }
     try { nClear.call(this); } catch (e) {}
     pending = Object.create(null);
@@ -351,6 +394,8 @@ def build_bridge_snippet(rel_path, bucket):
     cfg = {
         "page": rel_path,
         "bucketExists": bucket is not None,
+        "planner": rel_path == PLANNER_PAGE,
+        "revision": bucket["revision"] if bucket else "",
         "values": values,
     }
     payload = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
@@ -362,8 +407,7 @@ def build_bridge_snippet(rel_path, bucket):
     literal = literal.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     return (
         "<!-- disk-storage-bridge (auto-injected, not written to file) -->\n"
-        "<script>window.__DISK_STORAGE_ACTIVE__=true;"
-        "window.__SERVER_STORAGE__=JSON.parse(" + literal + ");</script>\n"
+        "<script>window.__SERVER_STORAGE__=JSON.parse(" + literal + ");</script>\n"
         "<script>" + BRIDGE_JS + "</script>\n"
     )
 
@@ -383,6 +427,7 @@ def is_injectable(rel_path):
         rel_path.lower().endswith(".html")
         and (
             rel_path.startswith("mindmap/")
+            or rel_path.startswith("prestudy/")
             or rel_path.startswith("آزمون/")
             or rel_path.startswith(APP_DIR_NAME + "/")
         )
@@ -417,73 +462,59 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/__ping":
             self.send_json({"ok": True, "app": app_url()})
             return
-        if path == "/data" or path.lower().startswith("/data/"):
-            self.send_error(403, "Data folder is not served")
-            return
-        self.serve_path()
+        super().do_GET()
 
     def do_OPTIONS(self):
         self.send_response(204)
         self.end_headers()
 
-    def serve_path(self):
-        fs_path = self.translate_path(self.path)
-        url_path = self.decoded_path()
+    def send_head(self):
+        """Apply the same file policy and HTML transformation for GET and HEAD."""
+        path = Path(self.translate_path(self.path))
+        root = Path(ROOT).resolve()
+        private = (root / "data", root / ".git", Path(DATA_DIR).resolve())
 
-        if os.path.isdir(fs_path):
-            if not url_path.endswith("/"):
-                return super().do_GET()
-            index = os.path.join(fs_path, "index.html")
-            if os.path.isfile(index):
-                rel = os.path.relpath(index, ROOT).replace(os.sep, "/")
+        def blocked(candidate):
+            resolved = candidate.resolve()
+            return (resolved != root and root not in resolved.parents) or any(
+                folder == resolved or folder in resolved.parents for folder in private
+            )
+
+        try:
+            if blocked(path):
+                return self.send_error(403, "Private folder is not served")
+            if path.is_dir() and self.decoded_path().endswith("/"):
+                for name in ("index.html", "index.htm"):
+                    candidate = path / name
+                    if candidate.is_file():
+                        if blocked(candidate):
+                            return self.send_error(403, "Private file is not served")
+                        path = candidate
+                        break
+            if path.is_file() and path.suffix.lower() == ".html":
+                rel = path.relative_to(ROOT).as_posix()
                 if is_injectable(rel):
-                    return self.serve_injected(index, rel)
-                return super().do_GET()
-            return super().do_GET()
-
-        if not os.path.isfile(fs_path):
+                    return self.serve_injected(path, rel)
+        except (OSError, ValueError, RuntimeError):
             return self.send_error(404, "File not found")
-
-        if fs_path.lower().endswith(".html"):
-            rel = os.path.relpath(fs_path, ROOT).replace(os.sep, "/")
-            if is_injectable(rel):
-                return self.serve_injected(fs_path, rel)
-
-        return super().do_GET()
+        return super().send_head()
 
     def serve_injected(self, fs_path, rel):
         try:
-            with open(fs_path, "rb") as fh:
-                raw = fh.read()
-            text = raw.decode("utf-8-sig")
-        except (OSError, UnicodeDecodeError):
-            return self.serve_raw(fs_path)
+            text = fs_path.read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return super().send_head()
 
         with LOCK:
             bucket = load_bucket(rel)
         snippet = build_bridge_snippet(rel, bucket)
-        text = inject_into_html(text, snippet)
-        data = text.encode("utf-8")
+        data = inject_into_html(text, snippet).encode("utf-8")
 
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
-
-    def serve_raw(self, fs_path):
-        try:
-            with open(fs_path, "rb") as fh:
-                data = fh.read()
-        except OSError:
-            return self.send_error(404, "File not found")
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
+        return io.BytesIO(data)
 
     # ----------------------------------------------------------------- POST
     def do_POST(self):
@@ -524,6 +555,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return None
         return obj
 
+    @staticmethod
+    def planner_revision_allowed(bucket, body):
+        current = bucket["revision"] if bucket else ""
+        proposed = body.get("revision")
+        if not isinstance(proposed, str) or not re.fullmatch(r"[0-9-]{1,60}:[0-9]{1,15}", proposed):
+            return False
+        if current == body.get("base"):
+            return True
+        # The response may have been lost. Only a higher sequence number from
+        # this same tab can replace a write whose receipt was missed.
+        old_writer, _, old_number = current.partition(":")
+        writer, number = proposed.split(":")
+        return writer == old_writer and old_number.isdigit() and int(number) > int(old_number)
+
     def handle_storage_save(self):
         body = self.read_json_body()
         if body is None:
@@ -539,6 +584,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         saved = 0
         with LOCK:
             bucket = load_bucket(page)
+            if page == PLANNER_PAGE:
+                if (bucket is None and os.path.exists(bucket_path(page))) or not self.planner_revision_allowed(bucket, body):
+                    return self.send_json({"ok": False, "error": "planner snapshot changed or unreadable"}, 409)
             values = dict(bucket["values"]) if bucket else {}
             for ch in changes[:20000]:
                 if not isinstance(ch, dict):
@@ -554,8 +602,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 elif isinstance(value, str):
                     values[key] = value
                     saved += 1
-            if saved:
-                save_bucket(page, values)
+            if saved or page == PLANNER_PAGE:
+                save_bucket(page, values, body["revision"] if page == PLANNER_PAGE else "")
 
         self.send_json({"ok": True, "page": page, "saved": saved})
 
@@ -566,6 +614,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         page = safe_rel_path(body.get("page"))
         if not page:
             return self.send_json({"ok": False, "error": "invalid page"}, 400)
+        if page == PLANNER_PAGE:
+            return self.send_json({"ok": False, "error": "use a versioned save"}, 409)
         with LOCK:
             save_bucket(page, {})
         self.send_json({"ok": True, "page": page})
